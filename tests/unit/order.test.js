@@ -17,6 +17,7 @@ import {
   resolveOrderLookup,
   validateTrackingUrl,
   getAllowedNextStatuses,
+  isOrderInvoiceEligible,
   serializeAdminOrderDetail,
 } from '../../services/order.service.js';
 import razorpayService, {
@@ -25,19 +26,36 @@ import razorpayService, {
   createRefund,
   fetchOrderPayments,
 } from '../../services/razorpay.service.js';
+import {
+  getInvoiceServiceConfig,
+  sanitizeInvoiceFilename,
+  fetchOrderInvoiceJson,
+  fetchOrderInvoicePdf,
+} from '../../services/invoiceProxy.service.js';
 
-describe('Order models, transitions, serializers & Razorpay client unit tests', () => {
+describe('Order models, transitions, serializers, Razorpay & Invoice Proxy unit tests', () => {
+  const originalFetch = globalThis.fetch;
   const originalGetRazorpayClient = razorpayService.getRazorpayClient;
   const originalKeyId = process.env.RAZORPAY_KEY_ID;
   const originalKeySecret = process.env.RAZORPAY_KEY_SECRET;
+  const originalInternalUrl = process.env.USER_BACKEND_INTERNAL_URL;
+  const originalInternalApiKey = process.env.INTERNAL_API_KEY;
 
   afterEach(() => {
+    globalThis.fetch = originalFetch;
     razorpayService.getRazorpayClient = originalGetRazorpayClient;
+
     if (originalKeyId === undefined) delete process.env.RAZORPAY_KEY_ID;
     else process.env.RAZORPAY_KEY_ID = originalKeyId;
 
     if (originalKeySecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
     else process.env.RAZORPAY_KEY_SECRET = originalKeySecret;
+
+    if (originalInternalUrl === undefined) delete process.env.USER_BACKEND_INTERNAL_URL;
+    else process.env.USER_BACKEND_INTERNAL_URL = originalInternalUrl;
+
+    if (originalInternalApiKey === undefined) delete process.env.INTERNAL_API_KEY;
+    else process.env.INTERNAL_API_KEY = originalInternalApiKey;
   });
 
   it('defines Order, OrderItem, and User schemas & enums matching docs/DATABASE_SCHEMA.md §12', () => {
@@ -64,6 +82,10 @@ describe('Order models, transitions, serializers & Razorpay client unit tests', 
     ]);
     assert.deepEqual(ALL_CANCELLED_BY_ACTORS, ['customer', 'admin']);
 
+    assert.ok(Order.rawAttributes.invoiceNumber);
+    assert.equal(Order.rawAttributes.invoiceNumber.field, 'invoice_number');
+    assert.ok(Order.rawAttributes.invoiceIssuedAt);
+    assert.equal(Order.rawAttributes.invoiceIssuedAt.field, 'invoice_issued_at');
     assert.ok(Order.rawAttributes.razorpaySignature);
     assert.equal(Order.rawAttributes.razorpaySignature.field, 'razorpay_signature');
     assert.equal(Order.rawAttributes.stockRestored.field, 'stock_restored');
@@ -263,6 +285,189 @@ describe('Order models, transitions, serializers & Razorpay client unit tests', 
     await assert.rejects(
       () => fetchOrderPayments('order_Test123'),
       (err) => err.statusCode === 502 && err.code === 'PAYMENT_GATEWAY_UNAVAILABLE'
+    );
+  });
+
+  it('evaluates invoice eligibility and includes invoice fields in serialized order detail', () => {
+    assert.equal(isOrderInvoiceEligible(null), false);
+    assert.equal(
+      isOrderInvoiceEligible({ paymentStatus: PAYMENT_STATUSES.PENDING, paidAt: null }),
+      false
+    );
+    assert.equal(
+      isOrderInvoiceEligible({ paymentStatus: PAYMENT_STATUSES.FAILED, paidAt: null }),
+      false
+    );
+    assert.equal(
+      isOrderInvoiceEligible({ paymentStatus: PAYMENT_STATUSES.PAID, paidAt: null }),
+      true
+    );
+    assert.equal(
+      isOrderInvoiceEligible({ paymentStatus: PAYMENT_STATUSES.REFUND_PENDING, paidAt: new Date() }),
+      true
+    );
+    assert.equal(
+      isOrderInvoiceEligible({ paymentStatus: PAYMENT_STATUSES.REFUNDED, paidAt: new Date() }),
+      true
+    );
+
+    const serialized = serializeAdminOrderDetail({
+      id: 'ord-inv-1',
+      orderNumber: 'JPK-20261130-ABC123',
+      invoiceNumber: 'JPK/26-27/00042',
+      invoiceIssuedAt: '2026-11-30T05:00:00.000Z',
+      status: ORDER_STATUSES.CONFIRMED,
+      paymentMethod: PAYMENT_METHODS.RAZORPAY,
+      paymentStatus: PAYMENT_STATUSES.PAID,
+      country: 'IN',
+      currency: 'INR',
+      subtotalAmount: '1000.00',
+      discountAmount: '0.00',
+      shippingAmount: '0.00',
+      taxAmount: '29.13',
+      grandTotalAmount: '1000.00',
+      shippingAddress: {
+        fullName: 'A',
+        phone: '1',
+        addressLine1: 'Line',
+        city: 'C',
+        state: 'S',
+        postalCode: '560001',
+        country: 'IN',
+      },
+      stockRestored: false,
+      items: [],
+    });
+
+    assert.deepEqual(serialized.invoice, {
+      invoiceNumber: 'JPK/26-27/00042',
+      issuedAt: '2026-11-30T05:00:00.000Z',
+    });
+    assert.equal(serialized.canViewInvoice, true);
+  });
+
+  it('validates internal API key config and proxies invoice JSON & PDF via X-Internal-Api-Key', async () => {
+    assert.throws(
+      () => getInvoiceServiceConfig({}),
+      (err) => err.statusCode === 503 && err.code === 'INVOICE_SERVICE_UNCONFIGURED'
+    );
+    assert.throws(
+      () => getInvoiceServiceConfig({ INTERNAL_API_KEY: 'internal_api_key_test_value_32_characters_long' }),
+      (err) => err.statusCode === 503 && err.code === 'INVOICE_SERVICE_UNCONFIGURED'
+    );
+    assert.throws(
+      () => getInvoiceServiceConfig({ NODE_ENV: 'development', USER_BACKEND_INTERNAL_URL: 'http://127.0.0.1:5000' }),
+      (err) => err.statusCode === 503 && err.code === 'INVOICE_SERVICE_UNCONFIGURED'
+    );
+    assert.throws(
+      () =>
+        getInvoiceServiceConfig({
+          USER_BACKEND_INTERNAL_URL: 'http://127.0.0.1:5000',
+          INTERNAL_API_KEY: 'too_short_key',
+        }),
+      (err) => err.statusCode === 503 && err.code === 'INVOICE_SERVICE_UNCONFIGURED'
+    );
+    assert.throws(
+      () => getInvoiceServiceConfig({ USER_BACKEND_INTERNAL_URL: 'ftp://internal.local' }),
+      (err) => err.statusCode === 500 && err.code === 'INVOICE_SERVICE_MISCONFIGURED'
+    );
+    assert.throws(
+      () =>
+        getInvoiceServiceConfig({
+          USER_BACKEND_INTERNAL_URL: 'http://127.0.0.1:5000',
+          INTERNAL_API_KEY: 'shared_secret_same_as_jwt_access_key_1234',
+          ADMIN_JWT_ACCESS_SECRET: 'shared_secret_same_as_jwt_access_key_1234',
+        }),
+      (err) => err.statusCode === 500 && err.code === 'INVOICE_SERVICE_MISCONFIGURED'
+    );
+
+    assert.equal(sanitizeInvoiceFilename('JPK/26-27/00001'), 'JPK-26-27-00001.pdf');
+
+    process.env.USER_BACKEND_INTERNAL_URL = 'http://127.0.0.1:5000/';
+    process.env.INTERNAL_API_KEY = 'internal_api_key_test_value_32_characters_long';
+
+    let seenCall = null;
+    globalThis.fetch = async (url, init) => {
+      seenCall = { url, init };
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: { invoice: { invoiceNumber: 'JPK/26-27/00001', orderNumber: 'JPK-20261130-ABC123' } },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const invoice = await fetchOrderInvoiceJson('jpk-20261130-abc123');
+    assert.equal(
+      seenCall.url,
+      'http://127.0.0.1:5000/api/v1/internal/orders/JPK-20261130-ABC123/invoice'
+    );
+    assert.equal(seenCall.init.headers['X-Internal-Api-Key'], 'internal_api_key_test_value_32_characters_long');
+    assert.equal(seenCall.url.includes('internal_api_key'), false);
+    assert.equal(invoice.invoiceNumber, 'JPK/26-27/00001');
+
+    // PDF fetch
+    globalThis.fetch = async (url, init) => {
+      seenCall = { url, init };
+      return new Response(Buffer.from('%PDF-1.4\n%fake-pdf'), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': 'inline; filename="JPK-26-27-00001.pdf"',
+          'X-Invoice-Number': 'JPK/26-27/00001',
+        },
+      });
+    };
+
+    const pdf = await fetchOrderInvoicePdf('JPK-20261130-ABC123', { disposition: 'inline' });
+    assert.equal(
+      seenCall.url,
+      'http://127.0.0.1:5000/api/v1/internal/orders/JPK-20261130-ABC123/invoice/pdf?disposition=inline'
+    );
+    assert.equal(seenCall.init.headers['X-Internal-Api-Key'], 'internal_api_key_test_value_32_characters_long');
+    assert.equal(pdf.disposition, 'inline');
+    assert.equal(pdf.filename, 'JPK-26-27-00001.pdf');
+    assert.equal(pdf.invoiceNumber, 'JPK/26-27/00001');
+    assert.equal(pdf.pdfBuffer.subarray(0, 5).toString('utf8'), '%PDF-');
+
+    // Upstream 409 pass-through
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({ success: false, error: { code: 'INVOICE_UNAVAILABLE', message: 'Not paid' } }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } }
+      );
+    await assert.rejects(
+      () => fetchOrderInvoiceJson('JPK-20261130-ABC123'),
+      (err) => err.statusCode === 409 && err.code === 'INVOICE_UNAVAILABLE'
+    );
+
+    // Upstream 401 -> 502 INVOICE_SERVICE_AUTH_ERROR
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({ success: false, error: { code: 'UNAUTHORIZED', message: 'Bad key' } }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } }
+      );
+    await assert.rejects(
+      () => fetchOrderInvoicePdf('JPK-20261130-ABC123'),
+      (err) => err.statusCode === 502 && err.code === 'INVOICE_SERVICE_AUTH_ERROR'
+    );
+
+    // Non-PDF response -> 502
+    globalThis.fetch = async () =>
+      new Response('<html>not pdf</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    await assert.rejects(
+      () => fetchOrderInvoicePdf('JPK-20261130-ABC123'),
+      (err) => err.statusCode === 502 && err.code === 'INVOICE_SERVICE_UNAVAILABLE'
+    );
+
+    // Network failure -> 502
+    globalThis.fetch = async () => {
+      throw new Error('ECONNREFUSED');
+    };
+    await assert.rejects(
+      () => fetchOrderInvoiceJson('JPK-20261130-ABC123'),
+      (err) => err.statusCode === 502 && err.code === 'INVOICE_SERVICE_UNAVAILABLE'
     );
   });
 });

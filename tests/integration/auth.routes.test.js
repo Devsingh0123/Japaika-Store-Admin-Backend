@@ -13,6 +13,7 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
+  AdminPermission,
   ADMIN_ROLES,
   ADMIN_STATUSES,
 } from '../../models/index.js';
@@ -94,6 +95,7 @@ describe('Admin Auth & RBAC API integration tests (/api/v1)', () => {
     for (const email of testEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
+        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }
@@ -298,9 +300,9 @@ describe('Admin Auth & RBAC API integration tests (/api/v1)', () => {
         label: 'rbac-super',
         role: ADMIN_ROLES.SUPER_ADMIN,
       });
-      const modData = await createTestAdmin({
-        label: 'rbac-mod',
-        role: ADMIN_ROLES.SUPPORT_MODERATOR,
+      const empData = await createTestAdmin({
+        label: 'rbac-emp',
+        role: ADMIN_ROLES.EMPLOYEE,
       });
 
       const superLogin = await request(app)
@@ -308,21 +310,61 @@ describe('Admin Auth & RBAC API integration tests (/api/v1)', () => {
         .send({ email: superData.email, password: superData.password });
       const superAccess = extractCookies(superLogin.headers['set-cookie']).japaika_admin_access.value;
 
-      const modLogin = await request(app)
+      const empLogin = await request(app)
         .post('/api/v1/auth/login')
-        .send({ email: modData.email, password: modData.password });
-      const modAccess = extractCookies(modLogin.headers['set-cookie']).japaika_admin_access.value;
+        .send({ email: empData.email, password: empData.password });
+      const empCookies = extractCookies(empLogin.headers['set-cookie']);
+      const empAccess = empCookies.japaika_admin_access.value;
+      const empRefresh = empCookies.japaika_admin_refresh.value;
+
+      assert.deepEqual(empLogin.body.data.admin.permissions, []);
+      assert.ok(superLogin.body.data.admin.permissions.length > 0);
+
+      // Authenticated admin can change their own password securely (revokes old refresh sessions)
+      const wrongCurrentRes = await request(app)
+        .patch('/api/v1/auth/password')
+        .set('Cookie', `japaika_admin_access=${empAccess}`)
+        .send({ currentPassword: 'WrongPassword123!', newPassword: 'NewStrongPass456!' });
+      assert.equal(wrongCurrentRes.status, 401);
+
+      const samePassRes = await request(app)
+        .patch('/api/v1/auth/password')
+        .set('Cookie', `japaika_admin_access=${empAccess}`)
+        .send({ currentPassword: empData.password, newPassword: empData.password });
+      assert.equal(samePassRes.status, 400);
+      assert.equal(samePassRes.body.error.code, 'SAME_PASSWORD_NOT_ALLOWED');
+
+      const changePassRes = await request(app)
+        .patch('/api/v1/auth/password')
+        .set('Cookie', `japaika_admin_access=${empAccess}`)
+        .send({ currentPassword: empData.password, newPassword: 'NewStrongPass456!' });
+      assert.equal(changePassRes.status, 200);
+
+      const oldRefreshRes = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `japaika_admin_refresh=${empRefresh}`);
+      assert.equal(oldRefreshRes.status, 401);
+
+      const oldLoginFail = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ email: empData.email, password: empData.password });
+      assert.equal(oldLoginFail.status, 401);
+
+      const newLoginOk = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ email: empData.email, password: 'NewStrongPass456!' });
+      assert.equal(newLoginOk.status, 200);
 
       const superRes = await request(rbacTestApp)
         .get('/api/v1/test-rbac/super-only')
         .set('Cookie', `japaika_admin_access=${superAccess}`);
       assert.equal(superRes.status, 200);
 
-      const modRes = await request(rbacTestApp)
+      const empRes = await request(rbacTestApp)
         .get('/api/v1/test-rbac/super-only')
-        .set('Cookie', `japaika_admin_access=${modAccess}`);
-      assert.equal(modRes.status, 403);
-      assert.equal(modRes.body.error.code, 'FORBIDDEN');
+        .set('Cookie', `japaika_admin_access=${empAccess}`);
+      assert.equal(empRes.status, 403);
+      assert.equal(empRes.body.error.code, 'FORBIDDEN');
 
       // Rate limiting check (5 attempts per account)
       process.env.DISABLE_RATE_LIMIT = 'false';

@@ -1,12 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
-  ADMIN_ROLES,
   ALL_ORDER_STATUSES,
   ALL_PAYMENT_METHODS,
   ALL_PAYMENT_STATUSES,
 } from '../models/index.js';
-import requireAdminAuth, { requireRoles } from '../middlewares/auth.middleware.js';
+import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
 import { UUID_REGEX, resolveOrderLookup } from '../services/order.service.js';
 import { AppError } from '../utils/http.js';
@@ -50,6 +49,7 @@ const listOrdersQuerySchema = z.object({
   paymentMethod: z.enum(ALL_PAYMENT_METHODS).optional(),
   country: z.string().trim().max(10).optional(),
   userId: z.string().trim().regex(UUID_REGEX, 'userId must be a valid UUID.').optional(),
+  hasInvoice: booleanField,
   dateFrom: z.string().trim().optional(),
   dateTo: z.string().trim().optional(),
   sortBy: z
@@ -96,6 +96,10 @@ export const refundOrderSchema = z.object({
   restoreStock: booleanField.transform((val) => (val === undefined ? false : val)),
 });
 
+const invoicePdfQuerySchema = z.object({
+  disposition: z.enum(['attachment', 'inline']).default('attachment'),
+});
+
 function validateQueryWith(schema) {
   return (req, _res, next) => {
     const parsed = schema.safeParse(req.query);
@@ -120,23 +124,12 @@ function validateOrderIdParam(req, _res, next) {
   }
 }
 
-const requireOrderReadRole = requireRoles(
-  ADMIN_ROLES.SUPER_ADMIN,
-  ADMIN_ROLES.OPERATIONS_MANAGER,
-  ADMIN_ROLES.SUPPORT_MODERATOR
-);
-
-const requireOrderWriteRole = requireRoles(
-  ADMIN_ROLES.SUPER_ADMIN,
-  ADMIN_ROLES.OPERATIONS_MANAGER
-);
-
 const router = Router();
 
 router.get(
   '/summary',
   requireAdminAuth,
-  requireOrderReadRole,
+  requirePermissions('orders:read'),
   validateQueryWith(orderSummaryQuerySchema),
   orderController.getOrderSummary
 );
@@ -144,7 +137,7 @@ router.get(
 router.get(
   '/',
   requireAdminAuth,
-  requireOrderReadRole,
+  requirePermissions('orders:read'),
   validateQueryWith(listOrdersQuerySchema),
   orderController.listOrders
 );
@@ -152,15 +145,32 @@ router.get(
 router.get(
   '/:id',
   requireAdminAuth,
-  requireOrderReadRole,
+  requirePermissions('orders:read'),
   validateOrderIdParam,
   orderController.getOrderById
+);
+
+router.get(
+  '/:id/invoice',
+  requireAdminAuth,
+  requirePermissions('orders:invoice:read'),
+  validateOrderIdParam,
+  orderController.getOrderInvoice
+);
+
+router.get(
+  '/:id/invoice/pdf',
+  requireAdminAuth,
+  requirePermissions('orders:invoice:read'),
+  validateOrderIdParam,
+  validateQueryWith(invoicePdfQuerySchema),
+  orderController.downloadOrderInvoicePdf
 );
 
 router.patch(
   '/:id/status',
   requireAdminAuth,
-  requireOrderWriteRole,
+  requirePermissions('orders:status:update'),
   validateOrderIdParam,
   validateBody(updateOrderStatusSchema),
   orderController.updateOrderStatus
@@ -169,7 +179,7 @@ router.patch(
 router.patch(
   '/:id/tracking',
   requireAdminAuth,
-  requireOrderWriteRole,
+  requirePermissions('orders:tracking:update'),
   validateOrderIdParam,
   validateBody(updateOrderTrackingSchema),
   orderController.updateOrderTracking
@@ -178,7 +188,7 @@ router.patch(
 router.patch(
   '/:id/payment-status',
   requireAdminAuth,
-  requireOrderWriteRole,
+  requirePermissions('orders:payment:update'),
   validateOrderIdParam,
   validateBody(updateOrderPaymentStatusSchema),
   orderController.updateOrderPaymentStatus
@@ -187,7 +197,7 @@ router.patch(
 router.post(
   '/:id/sync-payment',
   requireAdminAuth,
-  requireOrderWriteRole,
+  requirePermissions('orders:payment:update'),
   validateOrderIdParam,
   orderController.syncOrderPayment
 );
@@ -195,7 +205,7 @@ router.post(
 router.post(
   '/:id/cancel',
   requireAdminAuth,
-  requireOrderWriteRole,
+  requirePermissions('orders:cancel'),
   validateOrderIdParam,
   validateBody(cancelOrderSchema),
   orderController.cancelOrder
@@ -204,7 +214,7 @@ router.post(
 router.post(
   '/:id/refund',
   requireAdminAuth,
-  requireOrderWriteRole,
+  requirePermissions('orders:refund'),
   validateOrderIdParam,
   validateBody(refundOrderSchema),
   orderController.refundOrder

@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { ADMIN_ROLES } from '../models/index.js';
-import requireAdminAuth, { requireRoles } from '../middlewares/auth.middleware.js';
+import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { uploadSingleImage } from '../middlewares/upload.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
 import { AppError } from '../utils/http.js';
@@ -144,20 +143,27 @@ function validateCategoryIdParam(req, _res, next) {
   return next();
 }
 
-const requireCatalogWriteRole = requireRoles(
-  ADMIN_ROLES.SUPER_ADMIN,
-  ADMIN_ROLES.CATALOG_MANAGER
-);
-
 const router = Router();
 
-router.get('/', requireAdminAuth, validateCategoryQuery, categoryController.listCategories);
-router.get('/:id', requireAdminAuth, validateCategoryIdParam, categoryController.getCategoryById);
+router.get(
+  '/',
+  requireAdminAuth,
+  requirePermissions('categories:read'),
+  validateCategoryQuery,
+  categoryController.listCategories
+);
+router.get(
+  '/:id',
+  requireAdminAuth,
+  requirePermissions('categories:read'),
+  validateCategoryIdParam,
+  categoryController.getCategoryById
+);
 
 router.post(
   '/',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('categories:create'),
   uploadSingleImage('image'),
   validateBody(createCategorySchema),
   categoryController.createCategory
@@ -166,7 +172,7 @@ router.post(
 router.patch(
   '/:id',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('categories:update'),
   validateCategoryIdParam,
   uploadSingleImage('image'),
   validateBody(updateCategorySchema),
@@ -176,7 +182,7 @@ router.patch(
 router.delete(
   '/:id',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('categories:delete'),
   validateCategoryIdParam,
   categoryController.deleteCategory
 );

@@ -7,6 +7,7 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
+  AdminPermission,
   ShippingSetting,
   ADMIN_ROLES,
   ADMIN_STATUSES,
@@ -30,12 +31,15 @@ describe('Shipping Settings API integration tests (/api/v1/shipping-settings)', 
   const testAdminEmails = new Set();
   const originalSettingsByCountry = new Map();
 
-  async function createAndLoginAdmin(role = ADMIN_ROLES.OPERATIONS_MANAGER) {
+  async function createAndLoginAdmin(
+    role = ADMIN_ROLES.ADMIN,
+    permissions = ['shipping:read', 'shipping:update']
+  ) {
     const email = `test.shipping.${role}.${crypto.randomUUID()}@japaika-admin-test.local`;
     const password = 'AdminShippingPass123!';
     testAdminEmails.add(email);
 
-    await Admin.create({
+    const admin = await Admin.create({
       id: crypto.randomUUID(),
       email,
       passwordHash: await hashPassword(password, 10),
@@ -43,6 +47,16 @@ describe('Shipping Settings API integration tests (/api/v1/shipping-settings)', 
       role,
       status: ADMIN_STATUSES.ACTIVE,
     });
+
+    if (role !== ADMIN_ROLES.SUPER_ADMIN && permissions.length > 0) {
+      await AdminPermission.bulkCreate(
+        permissions.map((permissionKey) => ({
+          id: crypto.randomUUID(),
+          adminId: admin.id,
+          permissionKey,
+        }))
+      );
+    }
 
     const loginRes = await request(app).post('/api/v1/auth/login').send({ email, password });
     const accessCookie = extractCookies(loginRes.headers['set-cookie']).japaika_admin_access.value;
@@ -74,6 +88,7 @@ describe('Shipping Settings API integration tests (/api/v1/shipping-settings)', 
     for (const email of testAdminEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
+        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }
@@ -91,12 +106,20 @@ describe('Shipping Settings API integration tests (/api/v1/shipping-settings)', 
     const unauth = await request(app).get('/api/v1/shipping-settings');
     assert.equal(unauth.status, 401);
 
-    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
-    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.SUPPORT_MODERATOR);
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
+    const zeroCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, []);
+    const readOnlyCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, ['shipping:read']);
+    const writerCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN, [
+      'shipping:read',
+      'shipping:update',
+    ]);
 
-    // All active admin roles can read shipping settings
-    const listRes = await request(app).get('/api/v1/shipping-settings').set('Cookie', catalogCookie);
+    const zeroReadForbidden = await request(app)
+      .get('/api/v1/shipping-settings')
+      .set('Cookie', zeroCookie);
+    assert.equal(zeroReadForbidden.status, 403);
+
+    // Permitted admins can read shipping settings
+    const listRes = await request(app).get('/api/v1/shipping-settings').set('Cookie', readOnlyCookie);
     assert.equal(listRes.status, 200);
     assert.equal(listRes.body.success, true);
     assert.ok(listRes.body.data.items.length >= 2);
@@ -108,7 +131,7 @@ describe('Shipping Settings API integration tests (/api/v1/shipping-settings)', 
     // Single country fetch is case-insensitive
     const usRes = await request(app)
       .get('/api/v1/shipping-settings/us')
-      .set('Cookie', modCookie);
+      .set('Cookie', readOnlyCookie);
     assert.equal(usRes.status, 200);
     assert.equal(usRes.body.data.shippingSetting.country, 'US');
     assert.equal(usRes.body.data.shippingSetting.currency, 'USD');
@@ -116,31 +139,31 @@ describe('Shipping Settings API integration tests (/api/v1/shipping-settings)', 
     // Unsupported country returns 400
     const badCountry = await request(app)
       .get('/api/v1/shipping-settings/CA')
-      .set('Cookie', opsCookie);
+      .set('Cookie', writerCookie);
     assert.equal(badCountry.status, 400);
     assert.equal(badCountry.body.error.code, 'VALIDATION_ERROR');
 
-    // catalog_manager & support_moderator cannot mutate shipping settings (403 FORBIDDEN)
+    // Employees without shipping:update cannot mutate shipping settings (403 FORBIDDEN)
     const catPatchForbidden = await request(app)
       .patch('/api/v1/shipping-settings/IN')
-      .set('Cookie', catalogCookie)
+      .set('Cookie', zeroCookie)
       .send({ flatCharge: 99 });
     assert.equal(catPatchForbidden.status, 403);
     assert.equal(catPatchForbidden.body.error.code, 'FORBIDDEN');
 
     const modToggleForbidden = await request(app)
       .patch('/api/v1/shipping-settings/US/status')
-      .set('Cookie', modCookie)
+      .set('Cookie', readOnlyCookie)
       .send({ isActive: false });
     assert.equal(modToggleForbidden.status, 403);
   });
 
   it('updates flatCharge, freeShippingThreshold, ETA bounds, and status with validation guards', async () => {
     process.env.DISABLE_RATE_LIMIT = 'true';
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
+    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
     const superCookie = await createAndLoginAdmin(ADMIN_ROLES.SUPER_ADMIN);
 
-    // Valid partial update by operations_manager
+    // Valid partial update by admin with shipping:update permission
     const patchInRes = await request(app)
       .patch('/api/v1/shipping-settings/IN')
       .set('Cookie', opsCookie)

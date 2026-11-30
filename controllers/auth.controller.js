@@ -71,3 +71,20 @@ export async function getMe(req, res) {
     data: { admin },
   });
 }
+
+export async function changePassword(req, res) {
+  const { admin, accessToken, refreshToken } = await authService.changeOwnPassword({
+    adminId: req.admin.id,
+    currentPassword: req.body.currentPassword,
+    newPassword: req.body.newPassword,
+    ipAddress: req.ip,
+    userAgent: req.get('user-agent'),
+  });
+
+  setAuthCookies(res, { accessToken, refreshToken });
+
+  return sendSuccess(res, {
+    message: 'Password updated successfully.',
+    data: { admin },
+  });
+}

@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { ADMIN_ROLES } from '../models/index.js';
-import requireAdminAuth, { requireRoles } from '../middlewares/auth.middleware.js';
+import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
 import { normalizeSupportedCountry } from '../services/shippingSetting.service.js';
 import * as shippingSettingController from '../controllers/shippingSetting.controller.js';
@@ -59,17 +58,18 @@ function validateCountryParam(req, _res, next) {
   }
 }
 
-const requireShippingWriteRole = requireRoles(
-  ADMIN_ROLES.SUPER_ADMIN,
-  ADMIN_ROLES.OPERATIONS_MANAGER
-);
-
 const router = Router();
 
-router.get('/', requireAdminAuth, shippingSettingController.listShippingSettings);
+router.get(
+  '/',
+  requireAdminAuth,
+  requirePermissions('shipping:read'),
+  shippingSettingController.listShippingSettings
+);
 router.get(
   '/:country',
   requireAdminAuth,
+  requirePermissions('shipping:read'),
   validateCountryParam,
   shippingSettingController.getShippingSetting
 );
@@ -77,7 +77,7 @@ router.get(
 router.patch(
   '/:country',
   requireAdminAuth,
-  requireShippingWriteRole,
+  requirePermissions('shipping:update'),
   validateCountryParam,
   validateBody(updateShippingSettingSchema),
   shippingSettingController.updateShippingSetting
@@ -86,7 +86,7 @@ router.patch(
 router.patch(
   '/:country/status',
   requireAdminAuth,
-  requireShippingWriteRole,
+  requirePermissions('shipping:update'),
   validateCountryParam,
   validateBody(updateShippingSettingStatusSchema),
   shippingSettingController.updateShippingSettingStatus

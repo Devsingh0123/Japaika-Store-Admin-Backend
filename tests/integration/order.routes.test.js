@@ -7,6 +7,7 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
+  AdminPermission,
   User,
   Category,
   Product,
@@ -22,6 +23,7 @@ import {
 } from '../../models/index.js';
 import { hashPassword } from '../../services/auth.service.js';
 import razorpayService from '../../services/razorpay.service.js';
+import invoiceProxyService from '../../services/invoiceProxy.service.js';
 
 function extractCookies(setCookieHeaders = []) {
   const cookies = {};
@@ -47,13 +49,26 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
 
   const originalCreateRefund = razorpayService.createRefund;
   const originalFetchOrderPayments = razorpayService.fetchOrderPayments;
+  const originalFetchOrderInvoiceJson = invoiceProxyService.fetchOrderInvoiceJson;
+  const originalFetchOrderInvoicePdf = invoiceProxyService.fetchOrderInvoicePdf;
 
-  async function createAndLoginAdmin(role = ADMIN_ROLES.OPERATIONS_MANAGER) {
+  async function createAndLoginAdmin(
+    role = ADMIN_ROLES.ADMIN,
+    permissions = [
+      'orders:read',
+      'orders:invoice:read',
+      'orders:status:update',
+      'orders:tracking:update',
+      'orders:payment:update',
+      'orders:cancel',
+      'orders:refund',
+    ]
+  ) {
     const email = `test.order.${role}.${crypto.randomUUID()}@japaika-admin-test.local`;
     const password = 'AdminOrderPass123!';
     testAdminEmails.add(email);
 
-    await Admin.create({
+    const admin = await Admin.create({
       id: crypto.randomUUID(),
       email,
       passwordHash: await hashPassword(password, 10),
@@ -61,6 +76,16 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
       role,
       status: ADMIN_STATUSES.ACTIVE,
     });
+
+    if (role !== ADMIN_ROLES.SUPER_ADMIN && permissions.length > 0) {
+      await AdminPermission.bulkCreate(
+        permissions.map((permissionKey) => ({
+          id: crypto.randomUUID(),
+          adminId: admin.id,
+          permissionKey,
+        }))
+      );
+    }
 
     const loginRes = await request(app).post('/api/v1/auth/login').send({ email, password });
     const accessCookie = extractCookies(loginRes.headers['set-cookie']).japaika_admin_access.value;
@@ -169,6 +194,8 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
         : null,
     quantity = 2,
     stockRestored = false,
+    invoiceNumber = null,
+    invoiceIssuedAt = null,
   }) {
     const orderId = crypto.randomUUID();
     createdOrderIds.add(orderId);
@@ -177,6 +204,8 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
     const order = await Order.create({
       id: orderId,
       orderNumber,
+      invoiceNumber,
+      invoiceIssuedAt,
       userId,
       country,
       currency,
@@ -241,6 +270,8 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
     delete process.env.DISABLE_RATE_LIMIT;
     razorpayService.createRefund = originalCreateRefund;
     razorpayService.fetchOrderPayments = originalFetchOrderPayments;
+    invoiceProxyService.fetchOrderInvoiceJson = originalFetchOrderInvoiceJson;
+    invoiceProxyService.fetchOrderInvoicePdf = originalFetchOrderInvoicePdf;
 
     if (createdOrderIds.size > 0) {
       const orderIds = [...createdOrderIds];
@@ -277,6 +308,7 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
     for (const email of testAdminEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
+        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }
@@ -288,47 +320,47 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
     await sequelize.close();
   });
 
-  it('enforces auth and strict RBAC (denying catalog_manager PII access and moderator mutations)', async () => {
+  it('enforces auth and granular permission RBAC on /api/v1/orders', async () => {
     process.env.DISABLE_RATE_LIMIT = 'true';
 
     const unauth = await request(app).get('/api/v1/orders');
     assert.equal(unauth.status, 401);
 
-    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
-    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.SUPPORT_MODERATOR);
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
+    const zeroCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, []);
+    const readOnlyCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, ['orders:read']);
+    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
 
     const user = await createTestUser();
     const order = await createTestOrder({ userId: user.id });
 
-    // catalog_manager is completely blocked from customer order PII
+    // Employee without orders:read is completely blocked from customer order PII
     for (const endpoint of ['/api/v1/orders', '/api/v1/orders/summary', `/api/v1/orders/${order.id}`]) {
-      const res = await request(app).get(endpoint).set('Cookie', catalogCookie);
+      const res = await request(app).get(endpoint).set('Cookie', zeroCookie);
       assert.equal(res.status, 403);
       assert.equal(res.body.error.code, 'FORBIDDEN');
     }
 
-    // support_moderator can read list, summary, and detail, but cannot mutate
-    const modList = await request(app).get('/api/v1/orders').set('Cookie', modCookie);
+    // Read-only employee can read list, summary, and detail, but cannot mutate
+    const modList = await request(app).get('/api/v1/orders').set('Cookie', readOnlyCookie);
     assert.equal(modList.status, 200);
 
-    const modSummary = await request(app).get('/api/v1/orders/summary').set('Cookie', modCookie);
+    const modSummary = await request(app).get('/api/v1/orders/summary').set('Cookie', readOnlyCookie);
     assert.equal(modSummary.status, 200);
 
     const modDetail = await request(app)
       .get(`/api/v1/orders/${order.orderNumber.toLowerCase()}`)
-      .set('Cookie', modCookie);
+      .set('Cookie', readOnlyCookie);
     assert.equal(modDetail.status, 200);
     assert.equal('razorpaySignature' in modDetail.body.data.order, false);
     assert.equal('razorpaySignature' in modDetail.body.data.order.payment, false);
 
     const modMutateForbidden = await request(app)
       .patch(`/api/v1/orders/${order.id}/status`)
-      .set('Cookie', modCookie)
+      .set('Cookie', readOnlyCookie)
       .send({ status: 'processing' });
     assert.equal(modMutateForbidden.status, 403);
 
-    // operations_manager can mutate
+    // Permitted admin can mutate
     const opsMutate = await request(app)
       .patch(`/api/v1/orders/${order.id}/status`)
       .set('Cookie', opsCookie)
@@ -339,7 +371,7 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
 
   it('lists, searches, filters orders and computes currency-separated /summary KPIs', async () => {
     process.env.DISABLE_RATE_LIMIT = 'true';
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
+    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
 
     const uniqueSuffix = crypto.randomBytes(4).toString('hex');
     const user = await createTestUser({
@@ -411,7 +443,7 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
 
   it('enforces fulfillment state machine, payment gate, tracking validation, and XSS URL rejection', async () => {
     process.env.DISABLE_RATE_LIMIT = 'true';
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
+    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
     const user = await createTestUser();
 
     // Unpaid Razorpay order cannot advance fulfillment
@@ -516,7 +548,7 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
 
   it('manages payment statuses and reconciles stuck payments via Razorpay sync-payment', async () => {
     process.env.DISABLE_RATE_LIMIT = 'true';
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
+    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
     const user = await createTestUser();
 
     const order = await createTestOrder({
@@ -553,6 +585,7 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
     razorpayService.fetchOrderPayments = async () => [
       { id: 'pay_Synced999', status: 'captured', amount: 180000, currency: 'INR' },
     ];
+    invoiceProxyService.fetchOrderInvoiceJson = async () => null;
 
     const syncRes = await request(app)
       .post(`/api/v1/orders/${order.orderNumber}/sync-payment`)
@@ -566,7 +599,7 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
 
   it('cancels pre-shipment orders with atomic stock/coupon restoration and skips when restoreStock=false', async () => {
     process.env.DISABLE_RATE_LIMIT = 'true';
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
+    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
     const user = await createTestUser();
 
     const { product, variant } = await createTestCatalogItem({ stockQuantity: 4 });
@@ -638,7 +671,7 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
   it('processes full and partial Razorpay & manual refunds with double-refund & state guards', async () => {
     process.env.DISABLE_RATE_LIMIT = 'true';
     const superCookie = await createAndLoginAdmin(ADMIN_ROLES.SUPER_ADMIN);
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
+    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
     const user = await createTestUser();
 
     // Active uncancelled confirmed order cannot be refunded directly
@@ -732,5 +765,159 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
 
     const restockedVariant = await ProductVariant.findByPk(variant.id);
     assert.equal(Number(restockedVariant.stockQuantity), 3);
+  });
+
+  it('proxies invoice JSON & PDF via X-Internal-Api-Key, enforces RBAC/eligibility, and supports invoiceNumber search/filter', async () => {
+    process.env.DISABLE_RATE_LIMIT = 'true';
+    const noInvoiceCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, ['orders:read']);
+    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, [
+      'orders:read',
+      'orders:invoice:read',
+    ]);
+    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
+    const user = await createTestUser();
+
+    const invoiceIssuedAt = new Date('2026-11-30T05:30:00.000Z');
+    const uniqueInvNum = `JPK/26-27/9${crypto.randomInt(1000, 9999)}`;
+
+    const paidOrder = await createTestOrder({
+      userId: user.id,
+      status: ORDER_STATUSES.CONFIRMED,
+      paymentStatus: PAYMENT_STATUSES.PAID,
+      invoiceNumber: uniqueInvNum,
+      invoiceIssuedAt,
+    });
+
+    const unpaidOrder = await createTestOrder({
+      userId: user.id,
+      status: ORDER_STATUSES.PENDING_PAYMENT,
+      paymentStatus: PAYMENT_STATUSES.PENDING,
+    });
+
+    // 1. Search by invoiceNumber and filter by hasInvoice
+    const invSearchRes = await request(app)
+      .get(`/api/v1/orders?search=${encodeURIComponent(uniqueInvNum)}&hasInvoice=true`)
+      .set('Cookie', opsCookie);
+    assert.equal(invSearchRes.status, 200);
+    assert.equal(invSearchRes.body.data.items.length, 1);
+    assert.equal(invSearchRes.body.data.items[0].id, paidOrder.id);
+    assert.equal(invSearchRes.body.data.items[0].invoice.invoiceNumber, uniqueInvNum);
+
+    const noInvRes = await request(app)
+      .get(`/api/v1/orders?userId=${user.id}&hasInvoice=false`)
+      .set('Cookie', opsCookie);
+    assert.equal(noInvRes.status, 200);
+    assert.equal(noInvRes.body.data.items.length, 1);
+    assert.equal(noInvRes.body.data.items[0].id, unpaidOrder.id);
+    assert.equal(noInvRes.body.data.items[0].invoice.invoiceNumber, null);
+
+    // Detail includes invoice & canViewInvoice flags
+    const paidDetailRes = await request(app)
+      .get(`/api/v1/orders/${paidOrder.id}`)
+      .set('Cookie', modCookie);
+    assert.equal(paidDetailRes.status, 200);
+    assert.equal(paidDetailRes.body.data.order.canViewInvoice, true);
+    assert.equal(paidDetailRes.body.data.order.invoice.invoiceNumber, uniqueInvNum);
+
+    const unpaidDetailRes = await request(app)
+      .get(`/api/v1/orders/${unpaidOrder.id}`)
+      .set('Cookie', modCookie);
+    assert.equal(unpaidDetailRes.status, 200);
+    assert.equal(unpaidDetailRes.body.data.order.canViewInvoice, false);
+
+    // 2. Auth & RBAC enforcement
+    const unauthInv = await request(app).get(`/api/v1/orders/${paidOrder.id}/invoice`);
+    assert.equal(unauthInv.status, 401);
+
+    const catJsonForbidden = await request(app)
+      .get(`/api/v1/orders/${paidOrder.id}/invoice`)
+      .set('Cookie', noInvoiceCookie);
+    assert.equal(catJsonForbidden.status, 403);
+
+    const catPdfForbidden = await request(app)
+      .get(`/api/v1/orders/${paidOrder.id}/invoice/pdf`)
+      .set('Cookie', noInvoiceCookie);
+    assert.equal(catPdfForbidden.status, 403);
+
+    // 3. 404 & 409 before proxy call
+    let proxyCalled = false;
+    invoiceProxyService.fetchOrderInvoiceJson = async () => {
+      proxyCalled = true;
+      return {};
+    };
+
+    const missingOrderInv = await request(app)
+      .get('/api/v1/orders/JPK-20261130-000000/invoice')
+      .set('Cookie', opsCookie);
+    assert.equal(missingOrderInv.status, 404);
+    assert.equal(proxyCalled, false);
+
+    const unpaidInvRes = await request(app)
+      .get(`/api/v1/orders/${unpaidOrder.id}/invoice`)
+      .set('Cookie', opsCookie);
+    assert.equal(unpaidInvRes.status, 409);
+    assert.equal(unpaidInvRes.body.error.code, 'INVOICE_UNAVAILABLE');
+    assert.equal(proxyCalled, false);
+
+    // 4. Proxied JSON & PDF endpoints (accepting both UUID and lowercase orderNumber)
+    invoiceProxyService.fetchOrderInvoiceJson = async (orderNumber) => {
+      assert.equal(orderNumber, paidOrder.orderNumber);
+      return {
+        invoiceNumber: uniqueInvNum,
+        invoiceType: 'TAX_INVOICE',
+        invoiceStatus: 'issued',
+        orderNumber,
+        currency: 'INR',
+        totals: { grandTotalAmount: '1800.00' },
+      };
+    };
+
+    invoiceProxyService.fetchOrderInvoicePdf = async (orderNumber, { disposition }) => {
+      assert.equal(orderNumber, paidOrder.orderNumber);
+      return {
+        pdfBuffer: Buffer.from('%PDF-1.4\n%JapaikaInvoice'),
+        disposition,
+        filename: `${uniqueInvNum.replace(/\//g, '-')}.pdf`,
+        invoiceNumber: uniqueInvNum,
+      };
+    };
+
+    const modJsonRes = await request(app)
+      .get(`/api/v1/orders/${paidOrder.orderNumber.toLowerCase()}/invoice`)
+      .set('Cookie', modCookie);
+    assert.equal(modJsonRes.status, 200);
+    assert.equal(modJsonRes.body.success, true);
+    assert.equal(modJsonRes.body.data.invoice.invoiceNumber, uniqueInvNum);
+
+    const opsPdfInlineRes = await request(app)
+      .get(`/api/v1/orders/${paidOrder.id}/invoice/pdf?disposition=inline`)
+      .set('Cookie', opsCookie);
+    assert.equal(opsPdfInlineRes.status, 200);
+    assert.ok(opsPdfInlineRes.headers['content-type'].includes('application/pdf'));
+    assert.ok(opsPdfInlineRes.headers['content-disposition'].startsWith('inline; filename='));
+    assert.equal(opsPdfInlineRes.headers['cache-control'], 'private, no-store');
+    assert.equal(Buffer.from(opsPdfInlineRes.body).subarray(0, 5).toString('utf8'), '%PDF-');
+
+    const badDisposition = await request(app)
+      .get(`/api/v1/orders/${paidOrder.id}/invoice/pdf?disposition=invalid`)
+      .set('Cookie', opsCookie);
+    assert.equal(badDisposition.status, 400);
+
+    // 5. Marking an unpaid order paid triggers best-effort invoice fetch without failing if proxy throws
+    let bestEffortTriggeredFor = null;
+    invoiceProxyService.fetchOrderInvoiceJson = async (orderNumber) => {
+      bestEffortTriggeredFor = orderNumber;
+      throw new Error('Transient user-backend restart');
+    };
+
+    const markPaidRes = await request(app)
+      .patch(`/api/v1/orders/${unpaidOrder.id}/payment-status`)
+      .set('Cookie', opsCookie)
+      .send({ paymentStatus: 'paid', razorpayPaymentId: 'pay_TriggerTest01' });
+    assert.equal(markPaidRes.status, 200);
+    assert.equal(markPaidRes.body.data.order.status, 'confirmed');
+    assert.equal(markPaidRes.body.data.order.paymentStatus, 'paid');
+    assert.equal(markPaidRes.body.data.order.canViewInvoice, true);
+    assert.equal(bestEffortTriggeredFor, unpaidOrder.orderNumber);
   });
 });

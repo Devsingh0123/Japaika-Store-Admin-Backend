@@ -1,24 +1,43 @@
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { sequelize } from './models/index.js';
-import { getJwtSecrets } from './services/token.service.js';
-import app from './app.js';
+import { getDatabaseConfig } from './config/database.js';
+import { getJwtSecrets, getCookieDomain } from './services/token.service.js';
+import app, { getCorsOrigin, getTrustProxy } from './app.js';
+
+const ALLOWED_NODE_ENVS = new Set(['development', 'production', 'test']);
+
+export function getServerConfig(raw = process.env) {
+  const nodeEnv = (raw.NODE_ENV || 'development').trim();
+  if (!ALLOWED_NODE_ENVS.has(nodeEnv)) {
+    throw new Error('NODE_ENV must be one of: development, production, test.');
+  }
+
+  const portRaw = String(raw.PORT ?? '').trim();
+  const port = /^\d+$/.test(portRaw) ? Number(portRaw) : NaN;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('PORT must be explicitly configured in .env as a valid port (1-65535).');
+  }
+
+  return { nodeEnv, port };
+}
 
 let server;
 
 async function startServer() {
   try {
+    const { nodeEnv, port } = getServerConfig();
+    const { host: dbHost, port: dbPort, name: dbName } = getDatabaseConfig();
     getJwtSecrets();
-
-    const dbHost = process.env.DB_HOST || '127.0.0.1';
-    const dbPort = Number(process.env.DB_PORT || 3306);
-    const dbName = process.env.DB_NAME || 'japaika_ecommerce';
-    const port = Number(process.env.PORT || 5001);
-    const nodeEnv = process.env.NODE_ENV || 'development';
+    getCookieDomain();
+    getCorsOrigin();
+    getTrustProxy();
 
     await sequelize.authenticate();
     console.info(`MySQL connected (${dbHost}:${dbPort}/${dbName})`);
 
     server = app.listen(port, () => {
-      console.info(`admin-backend listening on http://localhost:${port} (${nodeEnv})`);
+      console.info(`admin-backend listening on port ${port} (${nodeEnv})`);
     });
   } catch (err) {
     console.error('Failed to start admin-backend:', err);
@@ -43,4 +62,6 @@ async function shutdown(signal) {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-startServer();
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  startServer();
+}

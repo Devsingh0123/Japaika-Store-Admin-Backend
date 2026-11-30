@@ -7,6 +7,7 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
+  AdminPermission,
   Category,
   ADMIN_ROLES,
   ADMIN_STATUSES,
@@ -41,12 +42,15 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
   let uploadMock;
   let deleteMock;
 
-  async function createAndLoginAdmin(role = ADMIN_ROLES.CATALOG_MANAGER) {
+  async function createAndLoginAdmin(
+    role = ADMIN_ROLES.ADMIN,
+    permissions = ['categories:read', 'categories:create', 'categories:update', 'categories:delete']
+  ) {
     const email = `test.cat.${role}.${crypto.randomUUID()}@japaika-admin-test.local`;
     const password = 'AdminCategoryPass123!';
     testAdminEmails.add(email);
 
-    await Admin.create({
+    const admin = await Admin.create({
       id: crypto.randomUUID(),
       email,
       passwordHash: await hashPassword(password, 10),
@@ -54,6 +58,16 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
       role,
       status: ADMIN_STATUSES.ACTIVE,
     });
+
+    if (role !== ADMIN_ROLES.SUPER_ADMIN && permissions.length > 0) {
+      await AdminPermission.bulkCreate(
+        permissions.map((permissionKey) => ({
+          id: crypto.randomUUID(),
+          adminId: admin.id,
+          permissionKey,
+        }))
+      );
+    }
 
     const loginRes = await request(app).post('/api/v1/auth/login').send({ email, password });
     const accessCookie = extractCookies(loginRes.headers['set-cookie']).japaika_admin_access.value;
@@ -102,6 +116,7 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
     for (const email of testAdminEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
+        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }
@@ -114,7 +129,7 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
   });
 
   it('creates top-level categories and subcategories, supports search/pagination/tree, and enforces hierarchy & deletion rules', async () => {
-    const cookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
+    const cookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
     const uniqueSuffix = crypto.randomUUID().slice(0, 8);
 
     // 1. Create top-level category with multipart image upload
@@ -277,27 +292,34 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
     }
   });
 
-  it('enforces RBAC (blocks support_moderator from creating/editing/deleting categories) and rejects invalid image uploads', async () => {
-    const moderatorCookie = await createAndLoginAdmin(ADMIN_ROLES.SUPPORT_MODERATOR);
-    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
+  it('enforces permission RBAC (blocks zero-perm & read-only employee from creating categories) and rejects invalid image uploads', async () => {
+    const zeroPermCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, []);
+    const readOnlyCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, ['categories:read']);
+    const writerCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN, [
+      'categories:read',
+      'categories:create',
+    ]);
     const uniqueSuffix = crypto.randomUUID().slice(0, 8);
 
-    // Moderator can read categories (200)
-    const readRes = await request(app).get('/api/v1/categories').set('Cookie', moderatorCookie);
+    const zeroReadRes = await request(app).get('/api/v1/categories').set('Cookie', zeroPermCookie);
+    assert.equal(zeroReadRes.status, 403);
+
+    // Employee with categories:read can read categories (200)
+    const readRes = await request(app).get('/api/v1/categories').set('Cookie', readOnlyCookie);
     assert.equal(readRes.status, 200);
 
-    // Moderator cannot create category (403 FORBIDDEN)
+    // Read-only employee cannot create category (403 FORBIDDEN)
     const forbiddenCreate = await request(app)
       .post('/api/v1/categories')
-      .set('Cookie', moderatorCookie)
+      .set('Cookie', readOnlyCookie)
       .send({ name: `Forbidden ${uniqueSuffix}` });
     assert.equal(forbiddenCreate.status, 403);
     assert.equal(forbiddenCreate.body.error.code, 'FORBIDDEN');
 
-    // Catalog manager uploading spoofed non-image buffer with image/png contentType -> 400 INVALID_IMAGE_FILE
+    // Permitted admin uploading spoofed non-image buffer with image/png contentType -> 400 INVALID_IMAGE_FILE
     const badImageRes = await request(app)
       .post('/api/v1/categories')
-      .set('Cookie', catalogCookie)
+      .set('Cookie', writerCookie)
       .field('name', `Spoofed Image ${uniqueSuffix}`)
       .attach('image', Buffer.from('not-a-valid-png-binary-payload'), {
         filename: 'fake.png',

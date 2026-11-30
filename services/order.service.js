@@ -15,6 +15,7 @@ import {
 import { parseDecimalToMinorUnits, formatMinorUnits } from './coupon.service.js';
 import { normalizeSupportedCountry } from './shippingSetting.service.js';
 import razorpayService from './razorpay.service.js';
+import invoiceProxyService from './invoiceProxy.service.js';
 import { AppError } from '../utils/http.js';
 
 export const UUID_REGEX =
@@ -180,6 +181,16 @@ function canOrderRefund(order) {
   return REFUNDABLE_ORDER_STATUSES.includes(order.status);
 }
 
+export function isOrderInvoiceEligible(order) {
+  if (!order) return false;
+  if (order.paidAt) return true;
+  return [
+    PAYMENT_STATUSES.PAID,
+    PAYMENT_STATUSES.REFUND_PENDING,
+    PAYMENT_STATUSES.REFUNDED,
+  ].includes(order.paymentStatus);
+}
+
 export function serializeOrderItem(item) {
   return {
     id: item.id,
@@ -224,6 +235,10 @@ export function serializeAdminOrderSummary(order, items = []) {
   return {
     id: order.id,
     orderNumber: order.orderNumber,
+    invoice: {
+      invoiceNumber: order.invoiceNumber ?? null,
+      issuedAt: order.invoiceIssuedAt ? new Date(order.invoiceIssuedAt).toISOString() : null,
+    },
     status: order.status,
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
@@ -256,6 +271,10 @@ export function serializeAdminOrderDetail(order) {
   return {
     id: order.id,
     orderNumber: order.orderNumber,
+    invoice: {
+      invoiceNumber: order.invoiceNumber ?? null,
+      issuedAt: order.invoiceIssuedAt ? new Date(order.invoiceIssuedAt).toISOString() : null,
+    },
     status: order.status,
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
@@ -308,6 +327,7 @@ export function serializeAdminOrderDetail(order) {
     canCancel: CANCELLABLE_ADMIN_STATUSES.includes(order.status),
     canRefund: canOrderRefund(order),
     canEditTracking: TRACKING_EDITABLE_STATUSES.includes(order.status),
+    canViewInvoice: isOrderInvoiceEligible(order),
     createdAt: createdAt ? new Date(createdAt).toISOString() : null,
     updatedAt: updatedAt ? new Date(updatedAt).toISOString() : null,
   };
@@ -519,6 +539,7 @@ export async function listOrders({
   paymentMethod,
   country,
   userId,
+  hasInvoice,
   dateFrom,
   dateTo,
   sortBy = 'createdAt',
@@ -531,6 +552,8 @@ export async function listOrders({
   if (paymentMethod) where.paymentMethod = paymentMethod;
   if (country) where.country = normalizeSupportedCountry(country);
   if (userId) where.userId = userId;
+  if (hasInvoice === true) where.invoiceNumber = { [Op.ne]: null };
+  if (hasInvoice === false) where.invoiceNumber = null;
 
   const createdRange = buildDateRangeFilter(dateFrom, dateTo);
   if (createdRange) {
@@ -542,6 +565,7 @@ export async function listOrders({
     const likePattern = `%${escapeLikeTerm(trimmedSearch)}%`;
     where[Op.or] = [
       { orderNumber: { [Op.like]: likePattern } },
+      { invoiceNumber: { [Op.like]: likePattern } },
       { razorpayOrderId: { [Op.like]: likePattern } },
       { razorpayPaymentId: { [Op.like]: likePattern } },
       { awbNumber: { [Op.like]: likePattern } },
@@ -640,6 +664,25 @@ export async function getOrderByIdOrNumber(idOrNumber) {
 
 // --- Fulfillment & Tracking Mutations ---
 
+async function ensureInvoiceIssuedBestEffort(order) {
+  if (
+    !order ||
+    order.invoiceNumber ||
+    order.status === ORDER_STATUSES.CANCELLED ||
+    !isOrderInvoiceEligible(order)
+  ) {
+    return null;
+  }
+
+  try {
+    await invoiceProxyService.fetchOrderInvoiceJson(order.orderNumber, { timeoutMs: 5000 });
+    return await findFullOrderById(order.id);
+  } catch {
+    // Non-blocking: payment confirmation stays committed and invoice self-heals on first view
+    return null;
+  }
+}
+
 export async function updateOrderStatus(
   idOrNumber,
   { status, courierName, awbNumber, trackingUrl, markCodPaid = false } = {},
@@ -655,7 +698,7 @@ export async function updateOrderStatus(
 
   const normalizedTrackingUrl = validateTrackingUrl(trackingUrl);
 
-  return sequelize.transaction(async (transaction) => {
+  const { fullOrder, shouldIssueInvoice } = await sequelize.transaction(async (transaction) => {
     const order = await loadLockedOrder(idOrNumber, transaction);
     const previousStatus = order.status;
 
@@ -688,6 +731,7 @@ export async function updateOrderStatus(
     }
 
     const updates = { status };
+    let markedCodPaidNow = false;
 
     if (courierName !== undefined) updates.courierName = courierName;
     if (awbNumber !== undefined) updates.awbNumber = awbNumber;
@@ -727,6 +771,7 @@ export async function updateOrderStatus(
       ) {
         updates.paymentStatus = PAYMENT_STATUSES.PAID;
         updates.paidAt = order.paidAt || new Date();
+        markedCodPaidNow = true;
       }
     }
 
@@ -736,9 +781,18 @@ export async function updateOrderStatus(
       toStatus: status,
     });
 
-    const fullOrder = await findFullOrderById(order.id, transaction);
-    return serializeAdminOrderDetail(fullOrder);
+    const loaded = await findFullOrderById(order.id, transaction);
+    return {
+      fullOrder: loaded,
+      shouldIssueInvoice: markedCodPaidNow && !loaded.invoiceNumber,
+    };
   });
+
+  const finalOrder = shouldIssueInvoice
+    ? (await ensureInvoiceIssuedBestEffort(fullOrder)) || fullOrder
+    : fullOrder;
+
+  return serializeAdminOrderDetail(finalOrder);
 }
 
 export async function updateOrderTracking(
@@ -822,7 +876,7 @@ export async function updateOrderPaymentStatus(
     );
   }
 
-  return sequelize.transaction(async (transaction) => {
+  const { fullOrder, shouldIssueInvoice } = await sequelize.transaction(async (transaction) => {
     const order = await loadLockedOrder(idOrNumber, transaction);
     const previousPaymentStatus = order.paymentStatus;
 
@@ -967,9 +1021,18 @@ export async function updateOrderPaymentStatus(
       toPaymentStatus: paymentStatus,
     });
 
-    const fullOrder = await findFullOrderById(order.id, transaction);
-    return serializeAdminOrderDetail(fullOrder);
+    const loaded = await findFullOrderById(order.id, transaction);
+    return {
+      fullOrder: loaded,
+      shouldIssueInvoice: paymentStatus === PAYMENT_STATUSES.PAID && !loaded.invoiceNumber,
+    };
   });
+
+  const finalOrder = shouldIssueInvoice
+    ? (await ensureInvoiceIssuedBestEffort(fullOrder)) || fullOrder
+    : fullOrder;
+
+  return serializeAdminOrderDetail(finalOrder);
 }
 
 export async function syncOrderPaymentWithRazorpay(idOrNumber, admin = null) {
@@ -1024,65 +1087,81 @@ export async function syncOrderPaymentWithRazorpay(idOrNumber, admin = null) {
     !payments.some((p) => p && (p.status === 'authorized' || p.status === 'created')) &&
     payments.some((p) => p && p.status === 'failed');
 
-  return sequelize.transaction(async (transaction) => {
-    const locked = await Order.findByPk(existing.id, {
-      lock: transaction.LOCK.UPDATE,
-      transaction,
-    });
-
-    let synced = false;
-
-    if (
-      locked.paymentStatus !== PAYMENT_STATUSES.PAID &&
-      locked.paymentStatus !== PAYMENT_STATUSES.REFUNDED
-    ) {
-      if (capturedPayment) {
-        const now = new Date();
-        if (locked.status === ORDER_STATUSES.CANCELLED) {
-          await locked.update(
-            {
-              paymentStatus: PAYMENT_STATUSES.REFUND_PENDING,
-              razorpayPaymentId: capturedPayment.id,
-              paidAt: locked.paidAt || now,
-              refundAmount: locked.refundAmount || locked.grandTotalAmount,
-            },
-            { transaction }
-          );
-        } else {
-          await locked.update(
-            {
-              status:
-                locked.status === ORDER_STATUSES.PENDING_PAYMENT
-                  ? ORDER_STATUSES.CONFIRMED
-                  : locked.status,
-              paymentStatus: PAYMENT_STATUSES.PAID,
-              razorpayPaymentId: capturedPayment.id,
-              paidAt: locked.paidAt || now,
-            },
-            { transaction }
-          );
-        }
-        synced = true;
-      } else if (hasFailedAttempt && locked.paymentStatus === PAYMENT_STATUSES.PENDING) {
-        await locked.update({ paymentStatus: PAYMENT_STATUSES.FAILED }, { transaction });
-        synced = true;
-      }
-    }
-
-    if (synced) {
-      logOrderAudit('order.payment_synced', admin, locked.id, locked.orderNumber, {
-        razorpayPaymentId: locked.razorpayPaymentId,
-        paymentStatus: locked.paymentStatus,
+  const { fullOrder, synced, shouldIssueInvoice } = await sequelize.transaction(
+    async (transaction) => {
+      const locked = await Order.findByPk(existing.id, {
+        lock: transaction.LOCK.UPDATE,
+        transaction,
       });
-    }
 
-    const fullOrder = await findFullOrderById(locked.id, transaction);
-    return {
-      order: serializeAdminOrderDetail(fullOrder),
-      synced,
-      gatewayPaymentsCount: payments.length,
-    };
-  });
+      let wasSynced = false;
+
+      if (
+        locked.paymentStatus !== PAYMENT_STATUSES.PAID &&
+        locked.paymentStatus !== PAYMENT_STATUSES.REFUNDED
+      ) {
+        if (capturedPayment) {
+          const now = new Date();
+          if (locked.status === ORDER_STATUSES.CANCELLED) {
+            await locked.update(
+              {
+                paymentStatus: PAYMENT_STATUSES.REFUND_PENDING,
+                razorpayPaymentId: capturedPayment.id,
+                paidAt: locked.paidAt || now,
+                refundAmount: locked.refundAmount || locked.grandTotalAmount,
+              },
+              { transaction }
+            );
+          } else {
+            await locked.update(
+              {
+                status:
+                  locked.status === ORDER_STATUSES.PENDING_PAYMENT
+                    ? ORDER_STATUSES.CONFIRMED
+                    : locked.status,
+                paymentStatus: PAYMENT_STATUSES.PAID,
+                razorpayPaymentId: capturedPayment.id,
+                paidAt: locked.paidAt || now,
+              },
+              { transaction }
+            );
+          }
+          wasSynced = true;
+        } else if (hasFailedAttempt && locked.paymentStatus === PAYMENT_STATUSES.PENDING) {
+          await locked.update({ paymentStatus: PAYMENT_STATUSES.FAILED }, { transaction });
+          wasSynced = true;
+        }
+      }
+
+      if (wasSynced) {
+        logOrderAudit('order.payment_synced', admin, locked.id, locked.orderNumber, {
+          razorpayPaymentId: locked.razorpayPaymentId,
+          paymentStatus: locked.paymentStatus,
+        });
+      }
+
+      const loaded = await findFullOrderById(locked.id, transaction);
+      return {
+        fullOrder: loaded,
+        synced: wasSynced,
+        shouldIssueInvoice:
+          wasSynced &&
+          loaded.paymentStatus === PAYMENT_STATUSES.PAID &&
+          loaded.status !== ORDER_STATUSES.CANCELLED &&
+          !loaded.invoiceNumber,
+      };
+    }
+  );
+
+  const finalOrder = shouldIssueInvoice
+    ? (await ensureInvoiceIssuedBestEffort(fullOrder)) || fullOrder
+    : fullOrder;
+
+  return {
+    order: serializeAdminOrderDetail(finalOrder),
+    synced,
+    gatewayPaymentsCount: payments.length,
+  };
 }
 
 // --- Admin Cancellation & Refund Processing ---
@@ -1334,4 +1413,57 @@ export async function refundOrder(
   } finally {
     inFlightRefundOrderIds.delete(existing.id);
   }
+}
+
+// --- Admin Invoice Proxy (via user-backend Internal Invoice API) ---
+
+async function loadEligibleOrderForInvoice(idOrNumber) {
+  const where = resolveOrderLookup(idOrNumber);
+  const order = await Order.findOne({
+    where,
+    attributes: ['id', 'orderNumber', 'status', 'paymentStatus', 'paidAt', 'invoiceNumber'],
+  });
+
+  if (!order) {
+    throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found.');
+  }
+
+  if (!isOrderInvoiceEligible(order)) {
+    throw new AppError(
+      409,
+      'INVOICE_UNAVAILABLE',
+      'Invoice is only available once payment has been confirmed for this order.'
+    );
+  }
+
+  return order;
+}
+
+export async function getAdminOrderInvoice(idOrNumber, admin = null) {
+  const order = await loadEligibleOrderForInvoice(idOrNumber);
+  const invoice = await invoiceProxyService.fetchOrderInvoiceJson(order.orderNumber);
+
+  logOrderAudit('order.invoice_viewed', admin, order.id, order.orderNumber, {
+    invoiceNumber: invoice.invoiceNumber ?? order.invoiceNumber ?? null,
+  });
+
+  return { invoice };
+}
+
+export async function getAdminOrderInvoicePdf(
+  idOrNumber,
+  { disposition = 'attachment' } = {},
+  admin = null
+) {
+  const order = await loadEligibleOrderForInvoice(idOrNumber);
+  const pdfResult = await invoiceProxyService.fetchOrderInvoicePdf(order.orderNumber, {
+    disposition,
+  });
+
+  logOrderAudit('order.invoice_pdf_downloaded', admin, order.id, order.orderNumber, {
+    invoiceNumber: pdfResult.invoiceNumber ?? order.invoiceNumber ?? null,
+    disposition: pdfResult.disposition,
+  });
+
+  return pdfResult;
 }

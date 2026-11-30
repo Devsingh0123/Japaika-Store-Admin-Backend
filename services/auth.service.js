@@ -5,9 +5,11 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
+  AdminPermission,
   ADMIN_ROLES,
   ADMIN_STATUSES,
 } from '../models/index.js';
+import { ALL_PERMISSION_KEYS, isValidPermissionKey } from '../config/permissions.js';
 import {
   getRefreshMaxAgeMs,
   hashToken,
@@ -69,10 +71,38 @@ export async function verifyPasswordTimingSafe(plainPassword, passwordHash) {
 
 // --- Internal Helpers ---
 
+export const ADMIN_AUTH_INCLUDE = Object.freeze([
+  {
+    model: AdminPermission,
+    as: 'adminPermissions',
+    attributes: ['permissionKey'],
+    required: false,
+  },
+]);
+
+export function resolveEffectivePermissions(role, grantedPermissions = []) {
+  if (role === ADMIN_ROLES.SUPER_ADMIN) {
+    return [...ALL_PERMISSION_KEYS];
+  }
+
+  const keys = Array.isArray(grantedPermissions) ? grantedPermissions : [];
+  const normalized = new Set();
+
+  for (const item of keys) {
+    const key = typeof item === 'string' ? item : item?.permissionKey;
+    if (isValidPermissionKey(key)) {
+      normalized.add(key);
+    }
+  }
+
+  return Array.from(normalized).sort();
+}
+
 export function sanitizeAdmin(admin) {
   if (!admin) return null;
   const createdAt = admin.created_at ?? admin.createdAt ?? null;
   const lastLoginAt = admin.lastLoginAt ?? admin.last_login_at ?? null;
+  const rawPermissions = admin.adminPermissions ?? admin.permissions ?? [];
 
   return {
     id: admin.id,
@@ -80,6 +110,7 @@ export function sanitizeAdmin(admin) {
     fullName: admin.fullName ?? admin.full_name,
     role: admin.role,
     status: admin.status,
+    permissions: resolveEffectivePermissions(admin.role, rawPermissions),
     lastLoginAt: lastLoginAt instanceof Date ? lastLoginAt.toISOString() : lastLoginAt,
     createdAt: createdAt instanceof Date ? createdAt.toISOString() : createdAt,
   };
@@ -99,7 +130,10 @@ const cleanUa = (ua) => (ua ? String(ua).trim().slice(0, 255) : null);
 
 export async function login({ email, password, ipAddress = null, userAgent = null }) {
   const normalizedEmail = normalizeEmail(email);
-  const admin = await Admin.findOne({ where: { email: normalizedEmail } });
+  const admin = await Admin.findOne({
+    where: { email: normalizedEmail },
+    include: ADMIN_AUTH_INCLUDE,
+  });
 
   const isPasswordValid = await verifyPasswordTimingSafe(password, admin?.passwordHash);
   if (!admin || !isPasswordValid) {
@@ -165,7 +199,9 @@ export async function refreshSession({ refreshToken, ipAddress = null, userAgent
     throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token has expired.');
   }
 
-  const admin = await Admin.findByPk(tokenRecord.adminId);
+  const admin = await Admin.findByPk(tokenRecord.adminId, {
+    include: ADMIN_AUTH_INCLUDE,
+  });
   if (!admin) {
     await revokeTokenFamily(tokenRecord.familyId);
     throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Admin account not found.');
@@ -237,7 +273,9 @@ export async function logoutAll({ adminId }) {
 }
 
 export async function getCurrentAdmin({ adminId }) {
-  const admin = await Admin.findByPk(adminId);
+  const admin = await Admin.findByPk(adminId, {
+    include: ADMIN_AUTH_INCLUDE,
+  });
   if (!admin) {
     throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
   }
@@ -245,6 +283,95 @@ export async function getCurrentAdmin({ adminId }) {
     throw new AppError(403, 'ACCOUNT_SUSPENDED', 'Admin account is suspended.');
   }
   return sanitizeAdmin(admin);
+}
+
+export async function changeOwnPassword({
+  adminId,
+  currentPassword,
+  newPassword,
+  ipAddress = null,
+  userAgent = null,
+}) {
+  const existing = await Admin.findByPk(adminId, {
+    include: ADMIN_AUTH_INCLUDE,
+  });
+
+  if (!existing) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+  }
+
+  if (existing.status !== ADMIN_STATUSES.ACTIVE) {
+    throw new AppError(403, 'ACCOUNT_SUSPENDED', 'Admin account is suspended.');
+  }
+
+  const isCurrentValid = await verifyPasswordTimingSafe(currentPassword, existing.passwordHash);
+  if (!isCurrentValid) {
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect.');
+  }
+
+  validatePasswordStrength(newPassword);
+
+  if (currentPassword === newPassword || (await verifyPassword(newPassword, existing.passwordHash))) {
+    throw new AppError(
+      400,
+      'SAME_PASSWORD_NOT_ALLOWED',
+      'New password must differ from current password.',
+      [{ field: 'newPassword', message: 'Choose a password different from your current password.' }]
+    );
+  }
+
+  const nextPasswordHash = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
+  const now = new Date();
+  const newTokenId = crypto.randomUUID();
+  const newFamilyId = crypto.randomUUID();
+  const signedRefresh = signRefreshToken({
+    adminId: existing.id,
+    tokenId: newTokenId,
+    familyId: newFamilyId,
+  });
+
+  const updatedAdmin = await sequelize.transaction(async (transaction) => {
+    const locked = await Admin.findByPk(existing.id, {
+      lock: transaction.LOCK.UPDATE,
+      transaction,
+    });
+
+    if (!locked || locked.status !== ADMIN_STATUSES.ACTIVE) {
+      throw new AppError(403, 'ACCOUNT_SUSPENDED', 'Admin account is suspended.');
+    }
+
+    await locked.update({ passwordHash: nextPasswordHash }, { transaction });
+
+    await AdminRefreshToken.update(
+      { revokedAt: now },
+      { where: { adminId: locked.id, revokedAt: null }, transaction }
+    );
+
+    await AdminRefreshToken.create(
+      {
+        id: newTokenId,
+        adminId: locked.id,
+        tokenHash: hashToken(signedRefresh),
+        familyId: newFamilyId,
+        expiresAt: new Date(now.getTime() + getRefreshMaxAgeMs()),
+        ipAddress: cleanIp(ipAddress),
+        userAgent: cleanUa(userAgent),
+      },
+      { transaction }
+    );
+
+    return Admin.findByPk(locked.id, {
+      include: ADMIN_AUTH_INCLUDE,
+      transaction,
+    });
+  });
+
+  const sanitized = sanitizeAdmin(updatedAdmin);
+  return {
+    admin: sanitized,
+    accessToken: signAccessToken(sanitized),
+    refreshToken: signedRefresh,
+  };
 }
 
 export async function ensureInitialSuperAdmin({ email, password, fullName } = {}) {

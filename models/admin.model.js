@@ -2,9 +2,8 @@ import { DataTypes } from 'sequelize';
 
 export const ADMIN_ROLES = Object.freeze({
   SUPER_ADMIN: 'super_admin',
-  CATALOG_MANAGER: 'catalog_manager',
-  OPERATIONS_MANAGER: 'operations_manager',
-  SUPPORT_MODERATOR: 'support_moderator',
+  ADMIN: 'admin',
+  EMPLOYEE: 'employee',
 });
 
 export const ALL_ADMIN_ROLES = Object.freeze(Object.values(ADMIN_ROLES));
@@ -44,7 +43,7 @@ export default function defineAdminModel(sequelize) {
       role: {
         type: DataTypes.ENUM(...ALL_ADMIN_ROLES),
         allowNull: false,
-        defaultValue: ADMIN_ROLES.SUPPORT_MODERATOR,
+        defaultValue: ADMIN_ROLES.EMPLOYEE,
       },
       status: {
         type: DataTypes.ENUM(...ALL_ADMIN_STATUSES),

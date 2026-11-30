@@ -7,6 +7,7 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
+  AdminPermission,
   Coupon,
   ADMIN_ROLES,
   ADMIN_STATUSES,
@@ -30,12 +31,15 @@ describe('Coupon Management API integration tests (/api/v1/coupons)', () => {
   const testAdminEmails = new Set();
   const createdCouponIds = new Set();
 
-  async function createAndLoginAdmin(role = ADMIN_ROLES.CATALOG_MANAGER) {
+  async function createAndLoginAdmin(
+    role = ADMIN_ROLES.ADMIN,
+    permissions = ['coupons:read', 'coupons:create', 'coupons:update', 'coupons:delete']
+  ) {
     const email = `test.coupon.${role}.${crypto.randomUUID()}@japaika-admin-test.local`;
     const password = 'AdminCouponPass123!';
     testAdminEmails.add(email);
 
-    await Admin.create({
+    const admin = await Admin.create({
       id: crypto.randomUUID(),
       email,
       passwordHash: await hashPassword(password, 10),
@@ -43,6 +47,16 @@ describe('Coupon Management API integration tests (/api/v1/coupons)', () => {
       role,
       status: ADMIN_STATUSES.ACTIVE,
     });
+
+    if (role !== ADMIN_ROLES.SUPER_ADMIN && permissions.length > 0) {
+      await AdminPermission.bulkCreate(
+        permissions.map((permissionKey) => ({
+          id: crypto.randomUUID(),
+          adminId: admin.id,
+          permissionKey,
+        }))
+      );
+    }
 
     const loginRes = await request(app).post('/api/v1/auth/login').send({ email, password });
     const accessCookie = extractCookies(loginRes.headers['set-cookie']).japaika_admin_access.value;
@@ -60,6 +74,7 @@ describe('Coupon Management API integration tests (/api/v1/coupons)', () => {
     for (const email of testAdminEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
+        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }
@@ -73,9 +88,12 @@ describe('Coupon Management API integration tests (/api/v1/coupons)', () => {
 
   it('enforces auth, RBAC, and request validation on /api/v1/coupons', async () => {
     process.env.DISABLE_RATE_LIMIT = 'true';
-    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
-    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.SUPPORT_MODERATOR);
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
+    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
+    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, ['coupons:read']);
+    const zeroCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, []);
+
+    const zeroReadForbidden = await request(app).get('/api/v1/coupons').set('Cookie', zeroCookie);
+    assert.equal(zeroReadForbidden.status, 403);
 
     // Unauthenticated request rejected with 401
     const unauthRes = await request(app).get('/api/v1/coupons');
@@ -87,7 +105,7 @@ describe('Coupon Management API integration tests (/api/v1/coupons)', () => {
       .set('Cookie', catalogCookie);
     assert.equal(removedCustomerRoute.status, 400);
 
-    // RBAC: moderator & operations_manager cannot mutate coupons (403 FORBIDDEN)
+    // RBAC: employee without coupons:create cannot mutate coupons (403 FORBIDDEN)
     const modCreateForbidden = await request(app)
       .post('/api/v1/coupons')
       .set('Cookie', modCookie)
@@ -101,7 +119,7 @@ describe('Coupon Management API integration tests (/api/v1/coupons)', () => {
 
     const opsCreateForbidden = await request(app)
       .post('/api/v1/coupons')
-      .set('Cookie', opsCookie)
+      .set('Cookie', zeroCookie)
       .send({
         code: 'OPS10',
         discountPercentage: 10,
@@ -142,8 +160,8 @@ describe('Coupon Management API integration tests (/api/v1/coupons)', () => {
 
   it('supports full Coupon CRUD, public & hidden visibility, uniqueness, code lock after redemption, and soft deletion', async () => {
     process.env.DISABLE_RATE_LIMIT = 'true';
-    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
-    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.SUPPORT_MODERATOR);
+    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
+    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, ['coupons:read']);
     const suffix = crypto.randomUUID().slice(0, 6).toUpperCase();
 
     // 1. Create public coupon

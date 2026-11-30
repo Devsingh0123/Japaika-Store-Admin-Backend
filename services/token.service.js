@@ -12,33 +12,34 @@ export const REFRESH_TOKEN_EXPIRES_IN = '7d';
 export const ACCESS_MAX_AGE_MS = 15 * 60 * 1000;
 export const REFRESH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-const DEV_ACCESS_SECRET = 'dev_only_admin_jwt_access_secret_replace_in_prod_32';
-const DEV_REFRESH_SECRET = 'dev_only_admin_jwt_refresh_secret_replace_in_prod_32';
-
 export function getJwtSecrets(raw = process.env) {
-  const isProd = raw.NODE_ENV === 'production';
-  const accessSecret = raw.ADMIN_JWT_ACCESS_SECRET || (isProd ? '' : DEV_ACCESS_SECRET);
-  const refreshSecret = raw.ADMIN_JWT_REFRESH_SECRET || (isProd ? '' : DEV_REFRESH_SECRET);
+  const accessSecret = (raw.ADMIN_JWT_ACCESS_SECRET || '').trim();
+  const refreshSecret = (raw.ADMIN_JWT_REFRESH_SECRET || '').trim();
 
   if (accessSecret.length < 32 || refreshSecret.length < 32) {
-    throw new Error('ADMIN_JWT_ACCESS_SECRET and ADMIN_JWT_REFRESH_SECRET must be at least 32 characters.');
+    throw new Error(
+      'ADMIN_JWT_ACCESS_SECRET and ADMIN_JWT_REFRESH_SECRET must be explicitly configured in .env with at least 32 characters.'
+    );
   }
 
   if (accessSecret === refreshSecret) {
     throw new Error('ADMIN_JWT_REFRESH_SECRET must differ from ADMIN_JWT_ACCESS_SECRET.');
   }
 
-  if (
-    isProd &&
-    (accessSecret === DEV_ACCESS_SECRET ||
-      refreshSecret === DEV_REFRESH_SECRET ||
-      accessSecret === 'change_me_admin_access_secret_min_32_chars' ||
-      refreshSecret === 'change_me_admin_refresh_secret_min_32_chars')
-  ) {
-    throw new Error('Production requires custom ADMIN_JWT_ACCESS_SECRET and ADMIN_JWT_REFRESH_SECRET.');
+  return { accessSecret, refreshSecret };
+}
+
+export function getCookieDomain(raw = process.env) {
+  const domain = (raw.COOKIE_DOMAIN || '').trim();
+  if (!domain) {
+    return undefined;
   }
 
-  return { accessSecret, refreshSecret };
+  if (/\s|:\/\//.test(domain)) {
+    throw new Error('COOKIE_DOMAIN must be a hostname or domain without protocol or whitespace.');
+  }
+
+  return domain;
 }
 
 export function getRefreshMaxAgeMs() {
@@ -137,11 +138,13 @@ export function verifyRefreshToken(token) {
   });
 }
 
-function cookieBaseOptions() {
+export function cookieBaseOptions(raw = process.env) {
+  const domain = getCookieDomain(raw);
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure: raw.NODE_ENV === 'production',
     sameSite: 'lax',
+    ...(domain ? { domain } : {}),
   };
 }
 

@@ -1,10 +1,12 @@
-import { describe, it } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import {
   ACCESS_MAX_AGE_MS,
   REFRESH_MAX_AGE_MS,
+  cookieBaseOptions,
+  getCookieDomain,
   getJwtSecrets,
   getRefreshMaxAgeMs,
   hashToken,
@@ -15,6 +17,26 @@ import {
 } from '../../services/token.service.js';
 
 describe('token.service', () => {
+  const originalAccessSecret = process.env.ADMIN_JWT_ACCESS_SECRET;
+  const originalRefreshSecret = process.env.ADMIN_JWT_REFRESH_SECRET;
+  const originalCookieDomain = process.env.COOKIE_DOMAIN;
+
+  beforeEach(() => {
+    process.env.ADMIN_JWT_ACCESS_SECRET = 'test_admin_jwt_access_secret_at_least_32_chars_long';
+    process.env.ADMIN_JWT_REFRESH_SECRET = 'test_admin_jwt_refresh_secret_at_least_32_chars_long';
+    delete process.env.COOKIE_DOMAIN;
+  });
+
+  afterEach(() => {
+    if (originalAccessSecret === undefined) delete process.env.ADMIN_JWT_ACCESS_SECRET;
+    else process.env.ADMIN_JWT_ACCESS_SECRET = originalAccessSecret;
+
+    if (originalRefreshSecret === undefined) delete process.env.ADMIN_JWT_REFRESH_SECRET;
+    else process.env.ADMIN_JWT_REFRESH_SECRET = originalRefreshSecret;
+
+    if (originalCookieDomain === undefined) delete process.env.COOKIE_DOMAIN;
+    else process.env.COOKIE_DOMAIN = originalCookieDomain;
+  });
   it('uses fixed access (15m) and refresh (7d) token durations', () => {
     assert.equal(ACCESS_MAX_AGE_MS, 15 * 60 * 1000);
     assert.equal(REFRESH_MAX_AGE_MS, 7 * 24 * 60 * 60 * 1000);
@@ -83,7 +105,7 @@ describe('token.service', () => {
     assert.notEqual(h1, hashToken('different-admin-refresh-token'));
   });
 
-  it('enforces JWT secret security checks (min length, distinct secrets, production secret required)', () => {
+  it('enforces explicit JWT secret security checks in all environments and optional cookie domain', () => {
     const sameSecret = 'a_shared_secret_value_that_is_over_32_chars_long';
     assert.throws(
       () =>
@@ -95,8 +117,35 @@ describe('token.service', () => {
     );
 
     assert.throws(
+      () => getJwtSecrets({ NODE_ENV: 'development' }),
+      /explicitly configured in \.env/
+    );
+
+    assert.throws(
       () => getJwtSecrets({ NODE_ENV: 'production' }),
-      /must be at least 32 characters/
+      /explicitly configured in \.env/
+    );
+
+    assert.equal(getCookieDomain({}), undefined);
+    assert.equal(getCookieDomain({ COOKIE_DOMAIN: '  .japaika.com  ' }), '.japaika.com');
+    assert.throws(
+      () => getCookieDomain({ COOKIE_DOMAIN: 'https://japaika.com' }),
+      /without protocol or whitespace/
+    );
+
+    assert.deepEqual(cookieBaseOptions({ NODE_ENV: 'development' }), {
+      httpOnly: true,
+      secure: false,
+      sameSite: 'lax',
+    });
+    assert.deepEqual(
+      cookieBaseOptions({ NODE_ENV: 'production', COOKIE_DOMAIN: '.japaika.com' }),
+      {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        domain: '.japaika.com',
+      }
     );
   });
 });

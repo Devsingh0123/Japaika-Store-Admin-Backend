@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { ADMIN_ROLES, ALL_COUPON_VISIBILITIES } from '../models/index.js';
-import requireAdminAuth, { requireRoles } from '../middlewares/auth.middleware.js';
+import { ALL_COUPON_VISIBILITIES } from '../models/index.js';
+import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
 import { AppError } from '../utils/http.js';
 import * as couponController from '../controllers/coupon.controller.js';
@@ -178,20 +178,27 @@ function validateCouponIdParam(req, _res, next) {
   return next();
 }
 
-const requireCatalogWriteRole = requireRoles(
-  ADMIN_ROLES.SUPER_ADMIN,
-  ADMIN_ROLES.CATALOG_MANAGER
-);
-
 const router = Router();
 
-router.get('/', requireAdminAuth, validateListCouponsQuery, couponController.listCoupons);
-router.get('/:id', requireAdminAuth, validateCouponIdParam, couponController.getCouponById);
+router.get(
+  '/',
+  requireAdminAuth,
+  requirePermissions('coupons:read'),
+  validateListCouponsQuery,
+  couponController.listCoupons
+);
+router.get(
+  '/:id',
+  requireAdminAuth,
+  requirePermissions('coupons:read'),
+  validateCouponIdParam,
+  couponController.getCouponById
+);
 
 router.post(
   '/',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('coupons:create'),
   validateBody(createCouponSchema),
   couponController.createCoupon
 );
@@ -199,7 +206,7 @@ router.post(
 router.patch(
   '/:id',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('coupons:update'),
   validateCouponIdParam,
   validateBody(updateCouponSchema),
   couponController.updateCoupon
@@ -208,7 +215,7 @@ router.patch(
 router.patch(
   '/:id/status',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('coupons:update'),
   validateCouponIdParam,
   validateBody(updateCouponStatusSchema),
   couponController.updateCouponStatus
@@ -217,7 +224,7 @@ router.patch(
 router.delete(
   '/:id',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('coupons:delete'),
   validateCouponIdParam,
   couponController.deleteCoupon
 );

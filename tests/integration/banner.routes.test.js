@@ -7,6 +7,7 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
+  AdminPermission,
   Banner,
   ADMIN_ROLES,
   ADMIN_STATUSES,
@@ -41,12 +42,15 @@ describe('Banner Management API integration tests (/api/v1/banners)', () => {
   let uploadMock;
   let deleteMock;
 
-  async function createAndLoginAdmin(role = ADMIN_ROLES.CATALOG_MANAGER) {
+  async function createAndLoginAdmin(
+    role = ADMIN_ROLES.ADMIN,
+    permissions = ['banners:read', 'banners:create', 'banners:update', 'banners:delete']
+  ) {
     const email = `test.banner.${role}.${crypto.randomUUID()}@japaika-admin-test.local`;
     const password = 'AdminBannerPass123!';
     testAdminEmails.add(email);
 
-    await Admin.create({
+    const admin = await Admin.create({
       id: crypto.randomUUID(),
       email,
       passwordHash: await hashPassword(password, 10),
@@ -54,6 +58,16 @@ describe('Banner Management API integration tests (/api/v1/banners)', () => {
       role,
       status: ADMIN_STATUSES.ACTIVE,
     });
+
+    if (role !== ADMIN_ROLES.SUPER_ADMIN && permissions.length > 0) {
+      await AdminPermission.bulkCreate(
+        permissions.map((permissionKey) => ({
+          id: crypto.randomUUID(),
+          adminId: admin.id,
+          permissionKey,
+        }))
+      );
+    }
 
     const loginRes = await request(app).post('/api/v1/auth/login').send({ email, password });
     const accessCookie = extractCookies(loginRes.headers['set-cookie']).japaika_admin_access.value;
@@ -102,6 +116,7 @@ describe('Banner Management API integration tests (/api/v1/banners)', () => {
     for (const email of testAdminEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
+        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }
@@ -114,7 +129,7 @@ describe('Banner Management API integration tests (/api/v1/banners)', () => {
   });
 
   it('creates banners with desktop & mobile images, filters/searches list, toggles status, reorders, and soft-deletes with cleanup', async () => {
-    const cookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
+    const cookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
     const suffix = crypto.randomUUID().slice(0, 8);
 
     // 1. Desktop image is required on create
@@ -308,36 +323,41 @@ describe('Banner Management API integration tests (/api/v1/banners)', () => {
   });
 
   it('rejects unsafe ctaUrl, invalid schedule ranges, spoofed images, and enforces RBAC', async () => {
-    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.SUPPORT_MODERATOR);
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
-    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
+    const zeroPermCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, []);
+    const readOnlyCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, ['banners:read']);
+    const writerCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN, [
+      'banners:read',
+      'banners:create',
+      'banners:update',
+    ]);
     const suffix = crypto.randomUUID().slice(0, 8);
 
-    // Moderator & Operations Manager can read banners (200)
-    const modReadRes = await request(app).get('/api/v1/banners').set('Cookie', modCookie);
+    // Zero-permission employee is denied read access (403 FORBIDDEN)
+    const zeroReadRes = await request(app).get('/api/v1/banners').set('Cookie', zeroPermCookie);
+    assert.equal(zeroReadRes.status, 403);
+
+    // Employee with banners:read can read banners (200)
+    const modReadRes = await request(app).get('/api/v1/banners').set('Cookie', readOnlyCookie);
     assert.equal(modReadRes.status, 200);
 
-    const opsReadRes = await request(app).get('/api/v1/banners').set('Cookie', opsCookie);
-    assert.equal(opsReadRes.status, 200);
-
-    // Moderator & Operations Manager are blocked from all write actions (403 FORBIDDEN)
+    // Read-only employee is blocked from all write actions (403 FORBIDDEN)
     const modCreateRes = await request(app)
       .post('/api/v1/banners')
-      .set('Cookie', modCookie)
+      .set('Cookie', readOnlyCookie)
       .send({ title: `Forbidden ${suffix}` });
     assert.equal(modCreateRes.status, 403);
     assert.equal(modCreateRes.body.error.code, 'FORBIDDEN');
 
-    const opsReorderRes = await request(app)
+    const zeroReorderRes = await request(app)
       .patch('/api/v1/banners/reorder')
-      .set('Cookie', opsCookie)
+      .set('Cookie', readOnlyCookie)
       .send({ items: [{ id: crypto.randomUUID(), sortOrder: 1 }] });
-    assert.equal(opsReorderRes.status, 403);
+    assert.equal(zeroReorderRes.status, 403);
 
     // Reject spoofed non-image buffer (400 INVALID_IMAGE_FILE)
     const spoofedRes = await request(app)
       .post('/api/v1/banners')
-      .set('Cookie', catalogCookie)
+      .set('Cookie', writerCookie)
       .field('title', `Spoofed ${suffix}`)
       .attach('image', Buffer.from('fake-png-content-payload'), {
         filename: 'fake.png',
@@ -349,7 +369,7 @@ describe('Banner Management API integration tests (/api/v1/banners)', () => {
     // Reject javascript: ctaUrl (400 VALIDATION_ERROR)
     const badCtaRes = await request(app)
       .post('/api/v1/banners')
-      .set('Cookie', catalogCookie)
+      .set('Cookie', writerCookie)
       .field('title', `Bad CTA ${suffix}`)
       .field('ctaUrl', 'javascript:alert(1)')
       .attach('image', VALID_PNG_BUFFER, { filename: 'ok.png', contentType: 'image/png' });
@@ -359,7 +379,7 @@ describe('Banner Management API integration tests (/api/v1/banners)', () => {
     // Reject endsAt <= startsAt (400 VALIDATION_ERROR)
     const badScheduleRes = await request(app)
       .post('/api/v1/banners')
-      .set('Cookie', catalogCookie)
+      .set('Cookie', writerCookie)
       .field('title', `Bad Schedule ${suffix}`)
       .field('startsAt', '2026-12-10T00:00:00.000Z')
       .field('endsAt', '2026-12-01T00:00:00.000Z')

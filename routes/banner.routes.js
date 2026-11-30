@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { ADMIN_ROLES, ALL_BANNER_PLACEMENTS } from '../models/index.js';
-import requireAdminAuth, { requireRoles } from '../middlewares/auth.middleware.js';
+import { ALL_BANNER_PLACEMENTS } from '../models/index.js';
+import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { uploadBannerImages } from '../middlewares/upload.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
 import { AppError } from '../utils/http.js';
@@ -157,20 +157,27 @@ function validateBannerIdParam(req, _res, next) {
   return next();
 }
 
-const requireCatalogWriteRole = requireRoles(
-  ADMIN_ROLES.SUPER_ADMIN,
-  ADMIN_ROLES.CATALOG_MANAGER
-);
-
 const router = Router();
 
-router.get('/', requireAdminAuth, validateListBannersQuery, bannerController.listBanners);
-router.get('/:id', requireAdminAuth, validateBannerIdParam, bannerController.getBannerById);
+router.get(
+  '/',
+  requireAdminAuth,
+  requirePermissions('banners:read'),
+  validateListBannersQuery,
+  bannerController.listBanners
+);
+router.get(
+  '/:id',
+  requireAdminAuth,
+  requirePermissions('banners:read'),
+  validateBannerIdParam,
+  bannerController.getBannerById
+);
 
 router.post(
   '/',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('banners:create'),
   uploadBannerImages(),
   validateBody(createBannerSchema),
   bannerController.createBanner
@@ -180,7 +187,7 @@ router.post(
 router.patch(
   '/reorder',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('banners:update'),
   validateBody(reorderBannersSchema),
   bannerController.reorderBanners
 );
@@ -188,7 +195,7 @@ router.patch(
 router.patch(
   '/:id',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('banners:update'),
   validateBannerIdParam,
   uploadBannerImages(),
   validateBody(updateBannerSchema),
@@ -198,7 +205,7 @@ router.patch(
 router.patch(
   '/:id/status',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('banners:update'),
   validateBannerIdParam,
   validateBody(updateBannerStatusSchema),
   bannerController.updateBannerStatus
@@ -207,7 +214,7 @@ router.patch(
 router.delete(
   '/:id',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('banners:delete'),
   validateBannerIdParam,
   bannerController.deleteBanner
 );

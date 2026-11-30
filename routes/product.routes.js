@@ -1,13 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
-  ADMIN_ROLES,
   ALL_PRODUCT_TYPES,
   ALL_PRODUCT_STATUSES,
   ALLOWED_GST_RATES,
   SUPPORTED_COUNTRIES,
 } from '../models/index.js';
-import requireAdminAuth, { requireRoles } from '../middlewares/auth.middleware.js';
+import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import {
   uploadProductCreateFiles,
   uploadProductMedia,
@@ -317,23 +316,19 @@ function validateUuidParams(...paramNames) {
   };
 }
 
-const requireCatalogWriteRole = requireRoles(
-  ADMIN_ROLES.SUPER_ADMIN,
-  ADMIN_ROLES.CATALOG_MANAGER
-);
-
-const requireStockWriteRole = requireRoles(
-  ADMIN_ROLES.SUPER_ADMIN,
-  ADMIN_ROLES.CATALOG_MANAGER,
-  ADMIN_ROLES.OPERATIONS_MANAGER
-);
-
 const router = Router();
 
-router.get('/', requireAdminAuth, validateListProductsQuery, productController.listProducts);
+router.get(
+  '/',
+  requireAdminAuth,
+  requirePermissions('products:read'),
+  validateListProductsQuery,
+  productController.listProducts
+);
 router.get(
   '/:id',
   requireAdminAuth,
+  requirePermissions('products:read'),
   validateUuidParams('id'),
   productController.getProductById
 );
@@ -341,7 +336,7 @@ router.get(
 router.post(
   '/',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('products:create'),
   uploadProductCreateFiles(),
   validateBody(createProductSchema),
   productController.createProduct
@@ -350,7 +345,7 @@ router.post(
 router.patch(
   '/:id',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('products:update'),
   validateUuidParams('id'),
   validateBody(updateProductSchema),
   productController.updateProduct
@@ -359,7 +354,7 @@ router.patch(
 router.patch(
   '/:id/status',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('products:publish'),
   validateUuidParams('id'),
   validateBody(updateProductStatusSchema),
   productController.updateProductStatus
@@ -368,7 +363,7 @@ router.patch(
 router.patch(
   '/:id/variants/:variantId/stock',
   requireAdminAuth,
-  requireStockWriteRole,
+  requirePermissions('inventory:update'),
   validateUuidParams('id', 'variantId'),
   validateBody(updateVariantStockSchema),
   productController.updateVariantStock
@@ -377,7 +372,7 @@ router.patch(
 router.delete(
   '/:id',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('products:delete'),
   validateUuidParams('id'),
   productController.deleteProduct
 );
@@ -385,7 +380,7 @@ router.delete(
 router.post(
   '/:id/media',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('products:media:manage'),
   validateUuidParams('id'),
   uploadProductMedia('media', 10),
   productController.addProductMedia
@@ -394,7 +389,7 @@ router.post(
 router.patch(
   '/:id/media/:mediaId',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('products:media:manage'),
   validateUuidParams('id', 'mediaId'),
   validateBody(updateProductMediaSchema),
   productController.updateProductMedia
@@ -403,7 +398,7 @@ router.patch(
 router.delete(
   '/:id/media/:mediaId',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('products:media:manage'),
   validateUuidParams('id', 'mediaId'),
   productController.deleteProductMedia
 );
@@ -411,7 +406,7 @@ router.delete(
 router.put(
   '/:id/certificate',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('products:media:manage'),
   validateUuidParams('id'),
   uploadProductCertificate('certificate'),
   validateBody(upsertCertificateSchema),
@@ -421,7 +416,7 @@ router.put(
 router.delete(
   '/:id/certificate',
   requireAdminAuth,
-  requireCatalogWriteRole,
+  requirePermissions('products:media:manage'),
   validateUuidParams('id'),
   productController.deleteProductCertificate
 );

@@ -7,6 +7,7 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
+  AdminPermission,
   Category,
   Product,
   ProductVariant,
@@ -55,12 +56,23 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
   let deleteImageMock;
   let deleteAssetMock;
 
-  async function createAndLoginAdmin(role = ADMIN_ROLES.CATALOG_MANAGER) {
+  async function createAndLoginAdmin(
+    role = ADMIN_ROLES.ADMIN,
+    permissions = [
+      'products:read',
+      'products:create',
+      'products:update',
+      'products:publish',
+      'products:media:manage',
+      'products:delete',
+      'inventory:update',
+    ]
+  ) {
     const email = `test.prod.${role}.${crypto.randomUUID()}@japaika-admin-test.local`;
     const password = 'AdminProductPass123!';
     testAdminEmails.add(email);
 
-    await Admin.create({
+    const admin = await Admin.create({
       id: crypto.randomUUID(),
       email,
       passwordHash: await hashPassword(password, 10),
@@ -68,6 +80,16 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
       role,
       status: ADMIN_STATUSES.ACTIVE,
     });
+
+    if (role !== ADMIN_ROLES.SUPER_ADMIN && permissions.length > 0) {
+      await AdminPermission.bulkCreate(
+        permissions.map((permissionKey) => ({
+          id: crypto.randomUUID(),
+          adminId: admin.id,
+          permissionKey,
+        }))
+      );
+    }
 
     const loginRes = await request(app).post('/api/v1/auth/login').send({ email, password });
     const accessCookie = extractCookies(loginRes.headers['set-cookie']).japaika_admin_access.value;
@@ -175,6 +197,7 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
     for (const email of testAdminEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
+        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }
@@ -187,7 +210,7 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
   });
 
   it('supports simple product draft creation with regional prices, publish validation, unified gallery media (images + short video) & PDF certificate management, and category delete protection', async () => {
-    const cookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
+    const cookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
     const suffix = crypto.randomUUID().slice(0, 8);
     const category = await createTestCategory(suffix);
 
@@ -365,9 +388,9 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
   });
 
   it('creates multi-variant product with independent IN/US pricing, filters by country & stock, updates/clears market prices, and enforces RBAC', async () => {
-    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.CATALOG_MANAGER);
-    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.OPERATIONS_MANAGER);
-    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.SUPPORT_MODERATOR);
+    const catalogCookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
+    const opsCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, ['products:read', 'inventory:update']);
+    const modCookie = await createAndLoginAdmin(ADMIN_ROLES.EMPLOYEE, ['products:read']);
     const suffix = crypto.randomUUID().slice(0, 8);
     const category = await createTestCategory(suffix);
 

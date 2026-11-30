@@ -83,3 +83,25 @@ export async function refundOrder(req, res) {
     data: result,
   });
 }
+
+export async function getOrderInvoice(req, res) {
+  const data = await orderService.getAdminOrderInvoice(req.params.id, req.admin);
+
+  return sendSuccess(res, {
+    message: 'Order invoice retrieved successfully.',
+    data,
+  });
+}
+
+export async function downloadOrderInvoicePdf(req, res) {
+  const { pdfBuffer, disposition, filename } = await orderService.getAdminOrderInvoicePdf(
+    req.params.id,
+    req.validatedQuery || req.query,
+    req.admin
+  );
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `${disposition}; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.status(200).send(pdfBuffer);
+}

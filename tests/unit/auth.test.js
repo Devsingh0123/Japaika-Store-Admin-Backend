@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   Admin,
   AdminRefreshToken,
+  AdminPermission,
   ADMIN_ROLES,
   ALL_ADMIN_ROLES,
   ALL_ADMIN_STATUSES,
@@ -13,8 +14,15 @@ import {
   hashPassword,
   verifyPassword,
   verifyPasswordTimingSafe,
+  resolveEffectivePermissions,
 } from '../../services/auth.service.js';
-import { requireRoles } from '../../middlewares/auth.middleware.js';
+import {
+  requireRoles,
+  requireSuperAdmin,
+  requirePermissions,
+  requireAnyPermission,
+} from '../../middlewares/auth.middleware.js';
+import { ALL_PERMISSION_KEYS } from '../../config/permissions.js';
 
 describe('Admin password & email helpers', () => {
   it('normalizes email by trimming whitespace and lowercasing', () => {
@@ -39,14 +47,18 @@ describe('Admin password & email helpers', () => {
   });
 });
 
-describe('RBAC requireRoles middleware', () => {
-  it('throws configuration error on empty or unknown roles', () => {
+describe('RBAC requireRoles, requireSuperAdmin & requirePermissions middlewares', () => {
+  it('throws configuration error on empty or unknown roles / permission keys', () => {
     assert.throws(() => requireRoles(), /at least one valid admin role/);
     assert.throws(() => requireRoles('unknown_role'), /Unknown admin role/);
+    assert.throws(() => requirePermissions(), /at least one valid permission key/);
+    assert.throws(() => requirePermissions('unknown:perm'), /Unknown permission key/);
+    assert.throws(() => requireAnyPermission(), /at least one valid permission key/);
+    assert.throws(() => requireAnyPermission('unknown:perm'), /Unknown permission key/);
   });
 
   it('enforces authentication (401), active status (403), and allowed roles (403 / next)', () => {
-    const guard = requireRoles(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.CATALOG_MANAGER);
+    const guard = requireRoles(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN);
 
     let errUnauth;
     guard({}, {}, (err) => {
@@ -68,7 +80,7 @@ describe('RBAC requireRoles middleware', () => {
 
     let errForbidden;
     guard(
-      { admin: { id: 'a1', role: ADMIN_ROLES.SUPPORT_MODERATOR, status: 'active' } },
+      { admin: { id: 'a1', role: ADMIN_ROLES.EMPLOYEE, status: 'active' } },
       {},
       (err) => {
         errForbidden = err;
@@ -79,7 +91,7 @@ describe('RBAC requireRoles middleware', () => {
 
     let allowed = false;
     guard(
-      { admin: { id: 'a1', role: ADMIN_ROLES.CATALOG_MANAGER, status: 'active' } },
+      { admin: { id: 'a1', role: ADMIN_ROLES.ADMIN, status: 'active' } },
       {},
       (err) => {
         if (!err) allowed = true;
@@ -87,10 +99,88 @@ describe('RBAC requireRoles middleware', () => {
     );
     assert.equal(allowed, true);
   });
+
+  it('restricts requireSuperAdmin strictly to active super_admin accounts', () => {
+    let errNonSuper;
+    requireSuperAdmin(
+      { admin: { id: 'a1', role: ADMIN_ROLES.ADMIN, status: 'active', permissions: ['orders:read'] } },
+      {},
+      (err) => {
+        errNonSuper = err;
+      }
+    );
+    assert.equal(errNonSuper?.statusCode, 403);
+    assert.equal(errNonSuper?.code, 'FORBIDDEN');
+
+    let superAllowed = false;
+    requireSuperAdmin(
+      { admin: { id: 'a1', role: ADMIN_ROLES.SUPER_ADMIN, status: 'active', permissions: ALL_PERMISSION_KEYS } },
+      {},
+      (err) => {
+        if (!err) superAllowed = true;
+      }
+    );
+    assert.equal(superAllowed, true);
+  });
+
+  it('enforces explicit permissions for admin/employee and full bypass for super_admin', () => {
+    const refundGuard = requirePermissions('orders:read', 'orders:refund');
+
+    let missingPermErr;
+    refundGuard(
+      { admin: { id: 'a1', role: ADMIN_ROLES.EMPLOYEE, status: 'active', permissions: ['orders:read'] } },
+      {},
+      (err) => {
+        missingPermErr = err;
+      }
+    );
+    assert.equal(missingPermErr?.statusCode, 403);
+    assert.equal(missingPermErr?.code, 'FORBIDDEN');
+
+    let hasAllAllowed = false;
+    refundGuard(
+      {
+        admin: {
+          id: 'a1',
+          role: ADMIN_ROLES.ADMIN,
+          status: 'active',
+          permissions: ['orders:read', 'orders:refund'],
+        },
+      },
+      {},
+      (err) => {
+        if (!err) hasAllAllowed = true;
+      }
+    );
+    assert.equal(hasAllAllowed, true);
+
+    let superBypass = false;
+    refundGuard(
+      { admin: { id: 'a0', role: ADMIN_ROLES.SUPER_ADMIN, status: 'active', permissions: [] } },
+      {},
+      (err) => {
+        if (!err) superBypass = true;
+      }
+    );
+    assert.equal(superBypass, true);
+  });
+
+  it('resolves zero permissions by default for admin/employee and all keys for super_admin', () => {
+    assert.deepEqual(resolveEffectivePermissions(ADMIN_ROLES.ADMIN, []), []);
+    assert.deepEqual(resolveEffectivePermissions(ADMIN_ROLES.EMPLOYEE, []), []);
+    assert.deepEqual(
+      resolveEffectivePermissions(ADMIN_ROLES.EMPLOYEE, ['orders:refund', 'unknown:key', 'orders:read']),
+      ['orders:read', 'orders:refund']
+    );
+    assert.deepEqual(
+      resolveEffectivePermissions(ADMIN_ROLES.SUPER_ADMIN, []),
+      [...ALL_PERMISSION_KEYS]
+    );
+  });
 });
 
 describe('Sequelize models alignment with shared DATABASE_SCHEMA.md', () => {
-  it('defines admins and admin_refresh_tokens with exact snake_case columns and enums', () => {
+  it('defines admins, admin_refresh_tokens, and admin_permissions with exact snake_case columns and 3-role enums', () => {
     assert.equal(Admin.getTableName(), 'admins');
     assert.equal(Admin.options.paranoid, true);
     assert.deepEqual(
@@ -108,7 +198,8 @@ describe('Sequelize models alignment with shared DATABASE_SCHEMA.md', () => {
         'deleted_at',
       ]
     );
-    assert.deepEqual(Admin.rawAttributes.role.values, [...ALL_ADMIN_ROLES]);
+    assert.deepEqual(Admin.rawAttributes.role.values, ['super_admin', 'admin', 'employee']);
+    assert.deepEqual(ALL_ADMIN_ROLES, ['super_admin', 'admin', 'employee']);
     assert.deepEqual(Admin.rawAttributes.status.values, [...ALL_ADMIN_STATUSES]);
 
     assert.equal(AdminRefreshToken.getTableName(), 'admin_refresh_tokens');
@@ -127,6 +218,13 @@ describe('Sequelize models alignment with shared DATABASE_SCHEMA.md', () => {
         'user_agent',
         'created_at',
       ]
+    );
+
+    assert.equal(AdminPermission.getTableName(), 'admin_permissions');
+    assert.equal(AdminPermission.options.updatedAt, false);
+    assert.deepEqual(
+      Object.values(AdminPermission.rawAttributes).map((a) => a.field),
+      ['id', 'admin_id', 'permission_key', 'created_at']
     );
   });
 });

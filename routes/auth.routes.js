@@ -22,6 +22,17 @@ const loginSchema = z.object({
     .max(128, 'Password must not exceed 128 characters.'),
 });
 
+const changePasswordSchema = z.object({
+  currentPassword: z
+    .string({ error: 'Current password is required.' })
+    .min(1, 'Current password is required.')
+    .max(128, 'Current password must not exceed 128 characters.'),
+  newPassword: z
+    .string({ error: 'New password is required.' })
+    .min(8, 'New password must be at least 8 characters.')
+    .max(128, 'New password must not exceed 128 characters.'),
+});
+
 const router = Router();
 
 router.post(
@@ -35,5 +46,11 @@ router.post('/refresh', refreshLimiter, authController.refresh);
 router.post('/logout', authController.logout);
 router.post('/logout-all', requireAdminAuth, authController.logoutAll);
 router.get('/me', requireAdminAuth, authController.getMe);
+router.patch(
+  '/password',
+  requireAdminAuth,
+  validateBody(changePasswordSchema),
+  authController.changePassword
+);
 
 export default router;
