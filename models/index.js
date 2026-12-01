@@ -51,6 +51,7 @@ import defineLegalPageModel, {
   LEGAL_PAGE_STATUSES,
   ALL_LEGAL_PAGE_STATUSES,
 } from './legalPage.model.js';
+import defineFaqModel, { FAQ_STATUSES, ALL_FAQ_STATUSES } from './faq.model.js';
 
 const Admin = defineAdminModel(sequelize);
 const AdminRefreshToken = defineAdminRefreshTokenModel(sequelize);
@@ -68,6 +69,7 @@ const ShippingSetting = defineShippingSettingModel(sequelize);
 const Order = defineOrderModel(sequelize);
 const OrderItem = defineOrderItemModel(sequelize);
 const LegalPage = defineLegalPageModel(sequelize);
+const Faq = defineFaqModel(sequelize);
 
 Admin.hasMany(AdminRefreshToken, {
   foreignKey: { name: 'adminId', field: 'admin_id' },
@@ -189,6 +191,26 @@ LegalPage.belongsTo(Admin, {
   as: 'updatedByAdmin',
 });
 
+Admin.hasMany(Faq, {
+  foreignKey: { name: 'createdByAdminId', field: 'created_by_admin_id' },
+  as: 'createdFaqs',
+});
+
+Faq.belongsTo(Admin, {
+  foreignKey: { name: 'createdByAdminId', field: 'created_by_admin_id' },
+  as: 'createdByAdmin',
+});
+
+Admin.hasMany(Faq, {
+  foreignKey: { name: 'updatedByAdminId', field: 'updated_by_admin_id' },
+  as: 'updatedFaqs',
+});
+
+Faq.belongsTo(Admin, {
+  foreignKey: { name: 'updatedByAdminId', field: 'updated_by_admin_id' },
+  as: 'updatedByAdmin',
+});
+
 export {
   sequelize,
   Admin,
@@ -209,6 +231,9 @@ export {
   LegalPage,
   LEGAL_PAGE_STATUSES,
   ALL_LEGAL_PAGE_STATUSES,
+  Faq,
+  FAQ_STATUSES,
+  ALL_FAQ_STATUSES,
   USER_STATUSES,
   ALL_USER_STATUSES,
   ADDRESS_LABELS,
@@ -260,6 +285,9 @@ export default {
   LegalPage,
   LEGAL_PAGE_STATUSES,
   ALL_LEGAL_PAGE_STATUSES,
+  Faq,
+  FAQ_STATUSES,
+  ALL_FAQ_STATUSES,
   USER_STATUSES,
   ALL_USER_STATUSES,
   ADDRESS_LABELS,

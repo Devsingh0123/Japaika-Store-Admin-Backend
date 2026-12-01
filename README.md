@@ -130,3 +130,11 @@ npm test
 | `PATCH` | `/api/v1/legal-pages/:id` | `legal:update` | Update legal page title, slug, content, summary, sort order, or SEO metadata |
 | `PATCH` | `/api/v1/legal-pages/:id/status` | `legal:publish` | Publish draft legal page (`published`) or revert live page back to `draft` |
 | `DELETE` | `/api/v1/legal-pages/:id` | `legal:delete` | Soft-delete legal page (`paranoid: true`) and release its slug for future reuse |
+| `GET` | `/api/v1/faqs/summary` | `faqs:read` | FAQ summary counts (`totalFaqs`, `publishedFaqs`, `draftFaqs`, `uncategorizedFaqs`) & dynamic `categories[]` |
+| `GET` | `/api/v1/faqs` | `faqs:read` | Paginated dynamic FAQs directory with `search`, `status`, `category`, `uncategorized`, excerpts & sorting |
+| `PATCH` | `/api/v1/faqs/reorder` | `faqs:update` | Atomically update `sortOrder` across multiple FAQs in one transaction |
+| `GET` | `/api/v1/faqs/:id` | `faqs:read` | Get full FAQ details including sanitized rich-text HTML `answer` |
+| `POST` | `/api/v1/faqs` | `faqs:create` | Create FAQ (custom question, sanitized answer & optional category; direct publish requires `faqs:publish`) |
+| `PATCH` | `/api/v1/faqs/:id` | `faqs:update` | Update FAQ question, answer, optional category, or display sort order |
+| `PATCH` | `/api/v1/faqs/:id/status` | `faqs:publish` | Publish draft FAQ (`published`) or revert live FAQ back to `draft` |
+| `DELETE` | `/api/v1/faqs/:id` | `faqs:delete` | Soft-delete FAQ (`paranoid: true`) |

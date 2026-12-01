@@ -287,6 +287,46 @@ export const PERMISSION_CATALOG = Object.freeze([
     description: 'Soft-delete legal pages and free their slug for future reuse.',
     requires: Object.freeze(['legal:read']),
   }),
+  Object.freeze({
+    key: 'faqs:read',
+    module: 'faqs',
+    moduleLabel: 'FAQ Management',
+    label: 'View FAQs',
+    description: 'View FAQs directory, summary counts, dynamic category labels, and full answers.',
+    requires: Object.freeze([]),
+  }),
+  Object.freeze({
+    key: 'faqs:create',
+    module: 'faqs',
+    moduleLabel: 'FAQ Management',
+    label: 'Create FAQs',
+    description: 'Create new draft FAQs with custom questions, answers, and optional categories.',
+    requires: Object.freeze(['faqs:read']),
+  }),
+  Object.freeze({
+    key: 'faqs:update',
+    module: 'faqs',
+    moduleLabel: 'FAQ Management',
+    label: 'Edit & Reorder FAQs',
+    description: 'Edit FAQ questions, answers, optional categories, and display ordering.',
+    requires: Object.freeze(['faqs:read']),
+  }),
+  Object.freeze({
+    key: 'faqs:publish',
+    module: 'faqs',
+    moduleLabel: 'FAQ Management',
+    label: 'Publish & Unpublish FAQs',
+    description: 'Publish draft FAQs to live status or revert published FAQs back to draft.',
+    requires: Object.freeze(['faqs:read']),
+  }),
+  Object.freeze({
+    key: 'faqs:delete',
+    module: 'faqs',
+    moduleLabel: 'FAQ Management',
+    label: 'Delete FAQs',
+    description: 'Soft-delete FAQs cleanly from active management views.',
+    requires: Object.freeze(['faqs:read']),
+  }),
 ]);
 
 export const ALL_PERMISSION_KEYS = Object.freeze(PERMISSION_CATALOG.map((item) => item.key));

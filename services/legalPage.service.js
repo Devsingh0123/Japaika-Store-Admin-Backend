@@ -173,21 +173,28 @@ export function validateSafeHref(rawHref) {
   return null;
 }
 
-export function sanitizeRichTextHtml(rawContent) {
+export function sanitizeRichTextHtml(
+  rawContent,
+  {
+    maxLength = MAX_LEGAL_CONTENT_LENGTH,
+    field = 'content',
+    label = 'Legal page content',
+  } = {}
+) {
   if (typeof rawContent !== 'string') {
-    throw new AppError(400, 'VALIDATION_ERROR', 'Legal page content must be a string.', [
-      { field: 'content', message: 'content must be a string.' },
+    throw new AppError(400, 'VALIDATION_ERROR', `${label} must be a string.`, [
+      { field, message: `${field} must be a string.` },
     ]);
   }
 
   const normalized = rawContent.replace(/\r\n?/g, '\n').trim();
 
-  if (normalized.length > MAX_LEGAL_CONTENT_LENGTH) {
+  if (normalized.length > maxLength) {
     throw new AppError(
       400,
       'VALIDATION_ERROR',
-      `Legal page content must not exceed ${MAX_LEGAL_CONTENT_LENGTH} characters.`,
-      [{ field: 'content', message: 'content exceeds maximum allowed length.' }]
+      `${label} must not exceed ${maxLength} characters.`,
+      [{ field, message: `${field} exceeds maximum allowed length.` }]
     );
   }
 
@@ -195,8 +202,8 @@ export function sanitizeRichTextHtml(rawContent) {
     throw new AppError(
       400,
       'VALIDATION_ERROR',
-      'Legal page content contains unsupported control characters.',
-      [{ field: 'content', message: 'Unsupported control characters in content.' }]
+      `${label} contains unsupported control characters.`,
+      [{ field, message: `Unsupported control characters in ${field}.` }]
     );
   }
 
@@ -205,8 +212,8 @@ export function sanitizeRichTextHtml(rawContent) {
       throw new AppError(
         400,
         'VALIDATION_ERROR',
-        'Legal page content contains unsafe HTML tags, scripts, or event handlers.',
-        [{ field: 'content', message: 'Unsafe HTML or script payload detected.' }]
+        `${label} contains unsafe HTML tags, scripts, or event handlers.`,
+        [{ field, message: 'Unsafe HTML or script payload detected.' }]
       );
     }
   }
@@ -249,8 +256,8 @@ export function sanitizeRichTextHtml(rawContent) {
           throw new AppError(
             400,
             'VALIDATION_ERROR',
-            'Links inside legal content must use relative paths (/...), anchors (#...), http(s)://, mailto:, or tel:.',
-            [{ field: 'content', message: 'Unsafe link href protocol detected.' }]
+            `Links inside ${label.toLowerCase()} must use relative paths (/...), anchors (#...), http(s)://, mailto:, or tel:.`,
+            [{ field, message: 'Unsafe link href protocol detected.' }]
           );
         }
         const target = extractRawAttribute(attrsText, 'target');
@@ -291,7 +298,7 @@ export function extractPlainTextFromHtml(html) {
   return decodeBasicEntities(stripped).replace(/\s+/g, ' ').trim();
 }
 
-function buildExcerpt(plainText, maxLength = 180) {
+export function buildExcerpt(plainText, maxLength = 180) {
   if (!plainText) return '';
   if (plainText.length <= maxLength) return plainText;
   return `${plainText.slice(0, maxLength - 1).trimEnd()}…`;
@@ -342,7 +349,7 @@ function buildDeletedSlug(slug, id) {
   return `${String(slug).slice(0, 160 - suffix.length)}${suffix}`;
 }
 
-function sanitizeAdminAttribution(admin) {
+export function sanitizeAdminAttribution(admin) {
   if (!admin) return null;
   return {
     id: admin.id,
@@ -397,7 +404,7 @@ export function sanitizeLegalPageDetail(pageInstance) {
   };
 }
 
-const ADMIN_ATTRIBUTION_INCLUDE = [
+export const ADMIN_ATTRIBUTION_INCLUDE = [
   {
     model: Admin,
     as: 'createdByAdmin',
