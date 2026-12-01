@@ -1,6 +1,6 @@
 import { Admin, ADMIN_ROLES, ALL_ADMIN_ROLES, ADMIN_STATUSES } from '../models/index.js';
 import { PERMISSION_SET } from '../config/permissions.js';
-import { ADMIN_AUTH_INCLUDE, sanitizeAdmin } from '../services/auth.service.js';
+import { sanitizeAdmin } from '../services/auth.service.js';
 import { ACCESS_COOKIE_NAME, verifyAccessToken } from '../services/token.service.js';
 import { AppError } from '../utils/http.js';
 
@@ -21,9 +21,7 @@ export async function requireAdminAuth(req, _res, next) {
   }
 
   const payload = verifyAccessToken(accessToken);
-  const admin = await Admin.findByPk(payload.sub, {
-    include: ADMIN_AUTH_INCLUDE,
-  });
+  const admin = await Admin.findByPk(payload.sub);
 
   if (!admin) {
     return next(new AppError(401, 'UNAUTHORIZED', 'Authentication required.'));

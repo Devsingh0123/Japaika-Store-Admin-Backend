@@ -45,6 +45,11 @@ export default function defineAdminModel(sequelize) {
         allowNull: false,
         defaultValue: ADMIN_ROLES.EMPLOYEE,
       },
+      permissions: {
+        type: DataTypes.JSON,
+        allowNull: false,
+        defaultValue: () => [],
+      },
       status: {
         type: DataTypes.ENUM(...ALL_ADMIN_STATUSES),
         allowNull: false,

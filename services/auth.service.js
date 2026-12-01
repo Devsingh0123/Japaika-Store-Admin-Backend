@@ -5,7 +5,6 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
-  AdminPermission,
   ADMIN_ROLES,
   ADMIN_STATUSES,
 } from '../models/index.js';
@@ -71,25 +70,34 @@ export async function verifyPasswordTimingSafe(plainPassword, passwordHash) {
 
 // --- Internal Helpers ---
 
-export const ADMIN_AUTH_INCLUDE = Object.freeze([
-  {
-    model: AdminPermission,
-    as: 'adminPermissions',
-    attributes: ['permissionKey'],
-    required: false,
-  },
-]);
+export function parsePermissionsJson(rawPermissions) {
+  if (Array.isArray(rawPermissions)) {
+    return rawPermissions;
+  }
+
+  if (typeof rawPermissions === 'string') {
+    const trimmed = rawPermissions.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  return [];
+}
 
 export function resolveEffectivePermissions(role, grantedPermissions = []) {
   if (role === ADMIN_ROLES.SUPER_ADMIN) {
     return [...ALL_PERMISSION_KEYS];
   }
 
-  const keys = Array.isArray(grantedPermissions) ? grantedPermissions : [];
+  const keys = parsePermissionsJson(grantedPermissions);
   const normalized = new Set();
 
-  for (const item of keys) {
-    const key = typeof item === 'string' ? item : item?.permissionKey;
+  for (const key of keys) {
     if (isValidPermissionKey(key)) {
       normalized.add(key);
     }
@@ -102,7 +110,6 @@ export function sanitizeAdmin(admin) {
   if (!admin) return null;
   const createdAt = admin.created_at ?? admin.createdAt ?? null;
   const lastLoginAt = admin.lastLoginAt ?? admin.last_login_at ?? null;
-  const rawPermissions = admin.adminPermissions ?? admin.permissions ?? [];
 
   return {
     id: admin.id,
@@ -110,7 +117,7 @@ export function sanitizeAdmin(admin) {
     fullName: admin.fullName ?? admin.full_name,
     role: admin.role,
     status: admin.status,
-    permissions: resolveEffectivePermissions(admin.role, rawPermissions),
+    permissions: resolveEffectivePermissions(admin.role, admin.permissions),
     lastLoginAt: lastLoginAt instanceof Date ? lastLoginAt.toISOString() : lastLoginAt,
     createdAt: createdAt instanceof Date ? createdAt.toISOString() : createdAt,
   };
@@ -130,10 +137,7 @@ const cleanUa = (ua) => (ua ? String(ua).trim().slice(0, 255) : null);
 
 export async function login({ email, password, ipAddress = null, userAgent = null }) {
   const normalizedEmail = normalizeEmail(email);
-  const admin = await Admin.findOne({
-    where: { email: normalizedEmail },
-    include: ADMIN_AUTH_INCLUDE,
-  });
+  const admin = await Admin.findOne({ where: { email: normalizedEmail } });
 
   const isPasswordValid = await verifyPasswordTimingSafe(password, admin?.passwordHash);
   if (!admin || !isPasswordValid) {
@@ -199,9 +203,7 @@ export async function refreshSession({ refreshToken, ipAddress = null, userAgent
     throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token has expired.');
   }
 
-  const admin = await Admin.findByPk(tokenRecord.adminId, {
-    include: ADMIN_AUTH_INCLUDE,
-  });
+  const admin = await Admin.findByPk(tokenRecord.adminId);
   if (!admin) {
     await revokeTokenFamily(tokenRecord.familyId);
     throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Admin account not found.');
@@ -273,9 +275,7 @@ export async function logoutAll({ adminId }) {
 }
 
 export async function getCurrentAdmin({ adminId }) {
-  const admin = await Admin.findByPk(adminId, {
-    include: ADMIN_AUTH_INCLUDE,
-  });
+  const admin = await Admin.findByPk(adminId);
   if (!admin) {
     throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
   }
@@ -292,9 +292,7 @@ export async function changeOwnPassword({
   ipAddress = null,
   userAgent = null,
 }) {
-  const existing = await Admin.findByPk(adminId, {
-    include: ADMIN_AUTH_INCLUDE,
-  });
+  const existing = await Admin.findByPk(adminId);
 
   if (!existing) {
     throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
@@ -360,10 +358,7 @@ export async function changeOwnPassword({
       { transaction }
     );
 
-    return Admin.findByPk(locked.id, {
-      include: ADMIN_AUTH_INCLUDE,
-      transaction,
-    });
+    return locked;
   });
 
   const sanitized = sanitizeAdmin(updatedAdmin);

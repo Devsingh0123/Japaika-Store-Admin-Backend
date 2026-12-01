@@ -11,7 +11,6 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
-  AdminPermission,
   ADMIN_ROLES,
   ADMIN_STATUSES,
 } from '../../models/index.js';
@@ -80,6 +79,7 @@ describe('Admin permission catalog & governance unit tests', () => {
     mock.method(Admin, 'findByPk', async (id) => ({
       id,
       role: ADMIN_ROLES.SUPER_ADMIN,
+      permissions: [],
       status: ADMIN_STATUSES.ACTIVE,
       async update() {},
       async destroy() {},
@@ -113,8 +113,8 @@ describe('Admin permission catalog & governance unit tests', () => {
     const actorId = '22222222-2222-4222-8222-222222222222';
     const fakeTx = { LOCK: { UPDATE: 'UPDATE' } };
     let currentRole = ADMIN_ROLES.SUPER_ADMIN;
-    let destroyCalledWith = null;
-    let bulkCreatedRows = null;
+    let currentPerms = ['orders:read'];
+    let lastUpdatePayload = null;
 
     mock.method(sequelize, 'transaction', async (fn) => fn(fakeTx));
     mock.method(Admin, 'findAll', async (opts) => {
@@ -128,20 +128,14 @@ describe('Admin permission catalog & governance unit tests', () => {
       email: 'demoted@japaika.com',
       fullName: 'Demoted Admin',
       role: currentRole,
+      permissions: currentPerms,
       status: ADMIN_STATUSES.ACTIVE,
-      adminPermissions: [],
       async update(updates) {
+        lastUpdatePayload = updates;
         if (updates.role) currentRole = updates.role;
+        if (updates.permissions !== undefined) currentPerms = updates.permissions;
       },
     }));
-    mock.method(AdminPermission, 'destroy', async (opts) => {
-      destroyCalledWith = opts.where;
-      return 1;
-    });
-    mock.method(AdminPermission, 'bulkCreate', async (rows) => {
-      bulkCreatedRows = rows;
-      return rows;
-    });
     mock.method(AdminRefreshToken, 'findAll', async () => []);
 
     const result = await updateAdminAccount(
@@ -152,7 +146,6 @@ describe('Admin permission catalog & governance unit tests', () => {
 
     assert.equal(result.role, ADMIN_ROLES.ADMIN);
     assert.deepEqual(result.permissions, []);
-    assert.deepEqual(destroyCalledWith, { adminId: targetId });
-    assert.equal(bulkCreatedRows, null);
+    assert.deepEqual(lastUpdatePayload, { role: ADMIN_ROLES.ADMIN, permissions: [] });
   });
 });

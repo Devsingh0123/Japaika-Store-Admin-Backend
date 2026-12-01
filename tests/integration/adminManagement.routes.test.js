@@ -7,7 +7,6 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
-  AdminPermission,
   ADMIN_ROLES,
   ADMIN_STATUSES,
 } from '../../models/index.js';
@@ -45,18 +44,9 @@ describe('Super Admin Management API integration tests (/api/v1/admins)', () => 
       passwordHash: await hashPassword(password, 10),
       fullName: `Mgmt ${label}`,
       role,
+      permissions: role === ADMIN_ROLES.SUPER_ADMIN ? [] : permissions,
       status: ADMIN_STATUSES.ACTIVE,
     });
-
-    if (role !== ADMIN_ROLES.SUPER_ADMIN && permissions.length > 0) {
-      await AdminPermission.bulkCreate(
-        permissions.map((permissionKey) => ({
-          id: crypto.randomUUID(),
-          adminId: admin.id,
-          permissionKey,
-        }))
-      );
-    }
 
     const loginRes = await request(app).post('/api/v1/auth/login').send({ email, password });
     const cookies = extractCookies(loginRes.headers['set-cookie']);
@@ -75,7 +65,6 @@ describe('Super Admin Management API integration tests (/api/v1/admins)', () => 
     for (const email of testAdminEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
-        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }
@@ -230,6 +219,20 @@ describe('Super Admin Management API integration tests (/api/v1/admins)', () => 
       .get('/api/v1/categories')
       .set('Cookie', empCookieHeader);
     assert.equal(allowedReadRes.status, 200);
+
+    // Filter /api/v1/admins by ?permission=... (JSON_CONTAINS + super_admin inclusion)
+    const permFilterRes = await request(app)
+      .get(`/api/v1/admins?search=${encodeURIComponent(empEmail)}&permission=categories:read`)
+      .set('Cookie', superAdmin.cookieHeader);
+    assert.equal(permFilterRes.status, 200);
+    assert.equal(permFilterRes.body.data.items.length, 1);
+    assert.equal(permFilterRes.body.data.items[0].id, createdEmp.id);
+
+    const permFilterMissRes = await request(app)
+      .get(`/api/v1/admins?search=${encodeURIComponent(empEmail)}&permission=orders:refund`)
+      .set('Cookie', superAdmin.cookieHeader);
+    assert.equal(permFilterMissRes.status, 200);
+    assert.equal(permFilterMissRes.body.data.items.length, 0);
 
     // 4. Promote to super_admin (clears granular rows, returns full permissions), then demote back -> resets to []!
     const promoteRes = await request(app)

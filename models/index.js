@@ -6,7 +6,6 @@ import defineAdminModel, {
   ALL_ADMIN_STATUSES,
 } from './admin.model.js';
 import defineAdminRefreshTokenModel from './adminRefreshToken.model.js';
-import defineAdminPermissionModel from './adminPermission.model.js';
 import defineCategoryModel from './category.model.js';
 import defineProductModel, {
   PRODUCT_TYPES,
@@ -48,7 +47,6 @@ import defineOrderItemModel from './orderItem.model.js';
 
 const Admin = defineAdminModel(sequelize);
 const AdminRefreshToken = defineAdminRefreshTokenModel(sequelize);
-const AdminPermission = defineAdminPermissionModel(sequelize);
 const Category = defineCategoryModel(sequelize);
 const Product = defineProductModel(sequelize);
 const ProductVariant = defineProductVariantModel(sequelize);
@@ -66,16 +64,6 @@ Admin.hasMany(AdminRefreshToken, {
 });
 
 AdminRefreshToken.belongsTo(Admin, {
-  foreignKey: { name: 'adminId', field: 'admin_id' },
-  as: 'admin',
-});
-
-Admin.hasMany(AdminPermission, {
-  foreignKey: { name: 'adminId', field: 'admin_id' },
-  as: 'adminPermissions',
-});
-
-AdminPermission.belongsTo(Admin, {
   foreignKey: { name: 'adminId', field: 'admin_id' },
   as: 'admin',
 });
@@ -154,7 +142,6 @@ export {
   sequelize,
   Admin,
   AdminRefreshToken,
-  AdminPermission,
   Category,
   Product,
   ProductVariant,
@@ -197,7 +184,6 @@ export default {
   sequelize,
   Admin,
   AdminRefreshToken,
-  AdminPermission,
   Category,
   Product,
   ProductVariant,

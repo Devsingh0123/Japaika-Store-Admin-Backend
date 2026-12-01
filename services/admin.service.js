@@ -4,7 +4,6 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
-  AdminPermission,
   ADMIN_ROLES,
   ALL_ADMIN_ROLES,
   ADMIN_STATUSES,
@@ -15,12 +14,7 @@ import {
   PERMISSION_MODULES,
   isValidPermissionKey,
 } from '../config/permissions.js';
-import {
-  ADMIN_AUTH_INCLUDE,
-  hashPassword,
-  normalizeEmail,
-  sanitizeAdmin,
-} from './auth.service.js';
+import { hashPassword, normalizeEmail, sanitizeAdmin } from './auth.service.js';
 import { AppError } from '../utils/http.js';
 
 export const UUID_REGEX =
@@ -126,10 +120,7 @@ async function countActiveSessionsMap(adminIds, transaction) {
 
 async function loadSerializedAdmin(adminId, transaction) {
   const [admin, sessionMap] = await Promise.all([
-    Admin.findByPk(adminId, {
-      include: ADMIN_AUTH_INCLUDE,
-      transaction,
-    }),
+    Admin.findByPk(adminId, { transaction }),
     countActiveSessionsMap([adminId], transaction),
   ]);
 
@@ -212,26 +203,6 @@ async function assertGovernanceSafety({
       );
     }
   }
-}
-
-async function syncAdminPermissionRows(adminId, permissionKeys, transaction) {
-  await AdminPermission.destroy({
-    where: { adminId },
-    transaction,
-  });
-
-  if (permissionKeys.length === 0) {
-    return;
-  }
-
-  await AdminPermission.bulkCreate(
-    permissionKeys.map((permissionKey) => ({
-      id: crypto.randomUUID(),
-      adminId,
-      permissionKey,
-    })),
-    { transaction }
-  );
 }
 
 // --- Read Operations ---
@@ -317,21 +288,16 @@ export async function listAdmins({
       ]);
     }
 
-    const matchingRows = await AdminPermission.findAll({
-      where: { permissionKey: permission },
-      attributes: ['adminId'],
-      raw: true,
-    });
-    const matchedIds = matchingRows.map((row) => row.adminId ?? row.admin_id);
+    const jsonContainsCondition = sequelize.where(
+      fn('JSON_CONTAINS', col('Admin.permissions'), JSON.stringify(permission)),
+      1
+    );
 
     const permFilter =
       role && role !== ADMIN_ROLES.SUPER_ADMIN
-        ? { id: { [Op.in]: matchedIds } }
+        ? jsonContainsCondition
         : {
-            [Op.or]: [
-              { role: ADMIN_ROLES.SUPER_ADMIN },
-              ...(matchedIds.length > 0 ? [{ id: { [Op.in]: matchedIds } }] : []),
-            ],
+            [Op.or]: [{ role: ADMIN_ROLES.SUPER_ADMIN }, jsonContainsCondition],
           };
 
     where[Op.and] = [...(where[Op.and] || []), permFilter];
@@ -353,34 +319,13 @@ export async function listAdmins({
   });
 
   const adminIds = rows.map((row) => row.id);
-  const [permRows, sessionMap] = await Promise.all([
-    adminIds.length > 0
-      ? AdminPermission.findAll({
-          where: { adminId: { [Op.in]: adminIds } },
-          attributes: ['adminId', 'permissionKey'],
-          raw: true,
-        })
-      : Promise.resolve([]),
-    countActiveSessionsMap(adminIds),
-  ]);
+  const sessionMap = await countActiveSessionsMap(adminIds);
 
-  const permsByAdminId = new Map();
-  for (const row of permRows) {
-    const id = row.adminId ?? row.admin_id;
-    const key = row.permissionKey ?? row.permission_key;
-    if (!permsByAdminId.has(id)) {
-      permsByAdminId.set(id, []);
-    }
-    permsByAdminId.get(id).push(key);
-  }
-
-  const items = rows.map((row) => {
-    const plain = row.get({ plain: true });
-    plain.permissions = permsByAdminId.get(row.id) || [];
-    return serializeAdminRecord(plain, {
+  const items = rows.map((row) =>
+    serializeAdminRecord(row, {
       activeSessionCount: sessionMap.get(row.id) || 0,
-    });
-  });
+    })
+  );
 
   return {
     items,
@@ -425,6 +370,7 @@ export async function createAdminAccount(
 
   const passwordHash = await hashPassword(password);
   const adminId = crypto.randomUUID();
+  const storedPermissions = role === ADMIN_ROLES.SUPER_ADMIN ? [] : normalizedPerms;
 
   await sequelize.transaction(async (transaction) => {
     const existing = await Admin.findOne({
@@ -449,22 +395,19 @@ export async function createAdminAccount(
         passwordHash,
         fullName: String(fullName).trim(),
         role,
+        permissions: storedPermissions,
         status,
       },
       { transaction }
     );
-
-    // Explicit permissions only; zero permissions by default for admin & employee
-    if (role !== ADMIN_ROLES.SUPER_ADMIN && normalizedPerms.length > 0) {
-      await syncAdminPermissionRows(adminId, normalizedPerms, transaction);
-    }
   });
 
   const created = await loadSerializedAdmin(adminId);
   logAdminAudit('admin.created', actor, adminId, {
     role,
     status,
-    permissionCount: role === ADMIN_ROLES.SUPER_ADMIN ? ALL_PERMISSION_KEYS.length : normalizedPerms.length,
+    permissionCount:
+      role === ADMIN_ROLES.SUPER_ADMIN ? ALL_PERMISSION_KEYS.length : storedPermissions.length,
   });
 
   return created;
@@ -489,6 +432,10 @@ export async function updateAdminAccount(
       transaction,
     });
 
+    const updates = {};
+    if (fullName !== undefined) updates.fullName = String(fullName).trim();
+    if (role !== undefined && role !== previousRole) updates.role = role;
+
     if (effectiveRole === ADMIN_ROLES.SUPER_ADMIN) {
       if (normalizedPerms !== undefined && normalizedPerms.length > 0) {
         throw new AppError(
@@ -498,21 +445,18 @@ export async function updateAdminAccount(
           [{ field: 'permissions', message: 'Cannot set granular permissions on super_admin.' }]
         );
       }
-      // Clean up any leftover granular rows when promoting to super_admin
-      await syncAdminPermissionRows(adminId, [], transaction);
+      if (previousRole !== ADMIN_ROLES.SUPER_ADMIN || normalizedPerms !== undefined) {
+        updates.permissions = [];
+      }
     } else if (
       previousRole === ADMIN_ROLES.SUPER_ADMIN &&
       effectiveRole !== ADMIN_ROLES.SUPER_ADMIN
     ) {
       // Demoting a Super Admin always resets permissions to empty unless explicitly reassigned
-      await syncAdminPermissionRows(adminId, normalizedPerms ?? [], transaction);
+      updates.permissions = normalizedPerms ?? [];
     } else if (normalizedPerms !== undefined) {
-      await syncAdminPermissionRows(adminId, normalizedPerms, transaction);
+      updates.permissions = normalizedPerms;
     }
-
-    const updates = {};
-    if (fullName !== undefined) updates.fullName = String(fullName).trim();
-    if (role !== undefined && role !== previousRole) updates.role = role;
 
     if (Object.keys(updates).length > 0) {
       await target.update(updates, { transaction });
@@ -546,7 +490,7 @@ export async function replaceAdminPermissions(
       );
     }
 
-    await syncAdminPermissionRows(adminId, normalizedPerms, transaction);
+    await target.update({ permissions: normalizedPerms }, { transaction });
   });
 
   const updated = await loadSerializedAdmin(adminId);
@@ -652,7 +596,10 @@ export async function deleteAdminAccount(adminId, { actor } = {}) {
       transaction,
     });
 
-    await target.update({ status: ADMIN_STATUSES.SUSPENDED }, { transaction });
+    await target.update(
+      { status: ADMIN_STATUSES.SUSPENDED, permissions: [] },
+      { transaction }
+    );
 
     const [revoked] = await AdminRefreshToken.update(
       { revokedAt: new Date() },
@@ -660,7 +607,6 @@ export async function deleteAdminAccount(adminId, { actor } = {}) {
     );
     revokedSessionsCount = Number(revoked || 0);
 
-    await syncAdminPermissionRows(adminId, [], transaction);
     await target.destroy({ transaction });
   });
 

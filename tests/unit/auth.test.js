@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   Admin,
   AdminRefreshToken,
-  AdminPermission,
   ADMIN_ROLES,
   ALL_ADMIN_ROLES,
   ALL_ADMIN_STATUSES,
@@ -14,6 +13,7 @@ import {
   hashPassword,
   verifyPassword,
   verifyPasswordTimingSafe,
+  parsePermissionsJson,
   resolveEffectivePermissions,
 } from '../../services/auth.service.js';
 import {
@@ -168,6 +168,15 @@ describe('RBAC requireRoles, requireSuperAdmin & requirePermissions middlewares'
   it('resolves zero permissions by default for admin/employee and all keys for super_admin', () => {
     assert.deepEqual(resolveEffectivePermissions(ADMIN_ROLES.ADMIN, []), []);
     assert.deepEqual(resolveEffectivePermissions(ADMIN_ROLES.EMPLOYEE, []), []);
+    assert.deepEqual(parsePermissionsJson('["orders:read","categories:read"]'), [
+      'orders:read',
+      'categories:read',
+    ]);
+    assert.deepEqual(parsePermissionsJson('invalid-json'), []);
+    assert.deepEqual(
+      resolveEffectivePermissions(ADMIN_ROLES.EMPLOYEE, '["orders:refund","unknown:key","orders:read"]'),
+      ['orders:read', 'orders:refund']
+    );
     assert.deepEqual(
       resolveEffectivePermissions(ADMIN_ROLES.EMPLOYEE, ['orders:refund', 'unknown:key', 'orders:read']),
       ['orders:read', 'orders:refund']
@@ -180,7 +189,7 @@ describe('RBAC requireRoles, requireSuperAdmin & requirePermissions middlewares'
 });
 
 describe('Sequelize models alignment with shared DATABASE_SCHEMA.md', () => {
-  it('defines admins, admin_refresh_tokens, and admin_permissions with exact snake_case columns and 3-role enums', () => {
+  it('defines admins and admin_refresh_tokens with exact snake_case columns and 3-role + permissions JSON schema', () => {
     assert.equal(Admin.getTableName(), 'admins');
     assert.equal(Admin.options.paranoid, true);
     assert.deepEqual(
@@ -191,6 +200,7 @@ describe('Sequelize models alignment with shared DATABASE_SCHEMA.md', () => {
         'password_hash',
         'full_name',
         'role',
+        'permissions',
         'status',
         'last_login_at',
         'created_at',
@@ -218,13 +228,6 @@ describe('Sequelize models alignment with shared DATABASE_SCHEMA.md', () => {
         'user_agent',
         'created_at',
       ]
-    );
-
-    assert.equal(AdminPermission.getTableName(), 'admin_permissions');
-    assert.equal(AdminPermission.options.updatedAt, false);
-    assert.deepEqual(
-      Object.values(AdminPermission.rawAttributes).map((a) => a.field),
-      ['id', 'admin_id', 'permission_key', 'created_at']
     );
   });
 });

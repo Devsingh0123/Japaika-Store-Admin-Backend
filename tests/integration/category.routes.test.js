@@ -7,7 +7,6 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
-  AdminPermission,
   Category,
   ADMIN_ROLES,
   ADMIN_STATUSES,
@@ -50,24 +49,15 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
     const password = 'AdminCategoryPass123!';
     testAdminEmails.add(email);
 
-    const admin = await Admin.create({
+    await Admin.create({
       id: crypto.randomUUID(),
       email,
       passwordHash: await hashPassword(password, 10),
       fullName: `Category ${role}`,
       role,
+      permissions: role === ADMIN_ROLES.SUPER_ADMIN ? [] : permissions,
       status: ADMIN_STATUSES.ACTIVE,
     });
-
-    if (role !== ADMIN_ROLES.SUPER_ADMIN && permissions.length > 0) {
-      await AdminPermission.bulkCreate(
-        permissions.map((permissionKey) => ({
-          id: crypto.randomUUID(),
-          adminId: admin.id,
-          permissionKey,
-        }))
-      );
-    }
 
     const loginRes = await request(app).post('/api/v1/auth/login').send({ email, password });
     const accessCookie = extractCookies(loginRes.headers['set-cookie']).japaika_admin_access.value;
@@ -116,7 +106,6 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
     for (const email of testAdminEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
-        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }

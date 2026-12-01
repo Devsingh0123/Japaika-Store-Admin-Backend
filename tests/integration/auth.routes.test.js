@@ -13,7 +13,6 @@ import {
   sequelize,
   Admin,
   AdminRefreshToken,
-  AdminPermission,
   ADMIN_ROLES,
   ADMIN_STATUSES,
 } from '../../models/index.js';
@@ -95,7 +94,6 @@ describe('Admin Auth & RBAC API integration tests (/api/v1)', () => {
     for (const email of testEmails) {
       const admin = await Admin.findOne({ where: { email }, paranoid: false });
       if (admin) {
-        await AdminPermission.destroy({ where: { adminId: admin.id } });
         await AdminRefreshToken.destroy({ where: { adminId: admin.id } });
         await Admin.destroy({ where: { id: admin.id }, force: true });
       }
