@@ -247,6 +247,46 @@ export const PERMISSION_CATALOG = Object.freeze([
     description: 'Suspend or reactivate customer accounts and immediately revoke active sessions and pending OTPs.',
     requires: Object.freeze(['users:read']),
   }),
+  Object.freeze({
+    key: 'legal:read',
+    module: 'legal',
+    moduleLabel: 'Legal Pages',
+    label: 'View Legal Pages',
+    description: 'View legal pages directory, summary counts, and page content.',
+    requires: Object.freeze([]),
+  }),
+  Object.freeze({
+    key: 'legal:create',
+    module: 'legal',
+    moduleLabel: 'Legal Pages',
+    label: 'Create Legal Pages',
+    description: 'Create new draft legal pages with custom titles, slugs, and rich-text content.',
+    requires: Object.freeze(['legal:read']),
+  }),
+  Object.freeze({
+    key: 'legal:update',
+    module: 'legal',
+    moduleLabel: 'Legal Pages',
+    label: 'Edit Legal Pages',
+    description: 'Edit legal page title, slug, content, summary, display order, and SEO metadata.',
+    requires: Object.freeze(['legal:read']),
+  }),
+  Object.freeze({
+    key: 'legal:publish',
+    module: 'legal',
+    moduleLabel: 'Legal Pages',
+    label: 'Publish & Unpublish Legal Pages',
+    description: 'Publish draft legal pages to live status or revert published pages back to draft.',
+    requires: Object.freeze(['legal:read']),
+  }),
+  Object.freeze({
+    key: 'legal:delete',
+    module: 'legal',
+    moduleLabel: 'Legal Pages',
+    label: 'Delete Legal Pages',
+    description: 'Soft-delete legal pages and free their slug for future reuse.',
+    requires: Object.freeze(['legal:read']),
+  }),
 ]);
 
 export const ALL_PERMISSION_KEYS = Object.freeze(PERMISSION_CATALOG.map((item) => item.key));

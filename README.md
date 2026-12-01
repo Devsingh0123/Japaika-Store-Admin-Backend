@@ -122,3 +122,11 @@ npm test
 | `PATCH` | `/api/v1/users/:id` | `users:update` | Update editable customer contact fields (`fullName`, `phone`) with audit log |
 | `POST` | `/api/v1/users/:id/block` | `users:block` | Block (`suspended`) customer account with reason and atomically revoke refresh tokens & pending OTPs |
 | `POST` | `/api/v1/users/:id/unblock` | `users:block` | Unblock (`active`) customer account while keeping historically revoked sessions revoked |
+| `GET` | `/api/v1/legal-pages/summary` | `legal:read` | Legal pages summary counts (`totalPages`, `publishedPages`, `draftPages`) |
+| `GET` | `/api/v1/legal-pages` | `legal:read` | Paginated dynamic legal pages directory with `search`, `status`, plain-text excerpts & sorting |
+| `PATCH` | `/api/v1/legal-pages/reorder` | `legal:update` | Atomically update `sortOrder` across multiple legal pages in one transaction |
+| `GET` | `/api/v1/legal-pages/:id` | `legal:read` | Get full legal page details including sanitized rich-text HTML content |
+| `POST` | `/api/v1/legal-pages` | `legal:create` | Create dynamic legal page (custom title, slug, sanitized rich-text HTML; direct publish requires `legal:publish`) |
+| `PATCH` | `/api/v1/legal-pages/:id` | `legal:update` | Update legal page title, slug, content, summary, sort order, or SEO metadata |
+| `PATCH` | `/api/v1/legal-pages/:id/status` | `legal:publish` | Publish draft legal page (`published`) or revert live page back to `draft` |
+| `DELETE` | `/api/v1/legal-pages/:id` | `legal:delete` | Soft-delete legal page (`paranoid: true`) and release its slug for future reuse |
