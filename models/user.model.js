@@ -1,5 +1,12 @@
 import { DataTypes } from 'sequelize';
 
+export const USER_STATUSES = Object.freeze({
+  ACTIVE: 'active',
+  SUSPENDED: 'suspended',
+});
+
+export const ALL_USER_STATUSES = Object.freeze(Object.values(USER_STATUSES));
+
 export default function defineUserModel(sequelize) {
   return sequelize.define(
     'User',
@@ -31,9 +38,9 @@ export default function defineUserModel(sequelize) {
         field: 'is_email_verified',
       },
       status: {
-        type: DataTypes.ENUM('active', 'suspended'),
+        type: DataTypes.ENUM(...ALL_USER_STATUSES),
         allowNull: false,
-        defaultValue: 'active',
+        defaultValue: USER_STATUSES.ACTIVE,
       },
       lastLoginAt: {
         type: DataTypes.DATE,

@@ -31,7 +31,10 @@ import defineCouponModel, {
   COUPON_VISIBILITIES,
   ALL_COUPON_VISIBILITIES,
 } from './coupon.model.js';
-import defineUserModel from './user.model.js';
+import defineUserModel, { USER_STATUSES, ALL_USER_STATUSES } from './user.model.js';
+import defineUserAddressModel, { ADDRESS_LABELS } from './userAddress.model.js';
+import defineUserRefreshTokenModel from './userRefreshToken.model.js';
+import defineUserOtpModel from './userOtp.model.js';
 import defineShippingSettingModel from './shippingSetting.model.js';
 import defineOrderModel, {
   ORDER_STATUSES,
@@ -54,6 +57,9 @@ const ProductMedia = defineProductMediaModel(sequelize);
 const Banner = defineBannerModel(sequelize);
 const Coupon = defineCouponModel(sequelize);
 const User = defineUserModel(sequelize);
+const UserAddress = defineUserAddressModel(sequelize);
+const UserRefreshToken = defineUserRefreshTokenModel(sequelize);
+const UserOtp = defineUserOtpModel(sequelize);
 const ShippingSetting = defineShippingSettingModel(sequelize);
 const Order = defineOrderModel(sequelize);
 const OrderItem = defineOrderItemModel(sequelize);
@@ -118,6 +124,26 @@ Order.belongsTo(User, {
   as: 'user',
 });
 
+User.hasMany(UserAddress, {
+  foreignKey: { name: 'userId', field: 'user_id' },
+  as: 'addresses',
+});
+
+UserAddress.belongsTo(User, {
+  foreignKey: { name: 'userId', field: 'user_id' },
+  as: 'user',
+});
+
+User.hasMany(UserRefreshToken, {
+  foreignKey: { name: 'userId', field: 'user_id' },
+  as: 'refreshTokens',
+});
+
+UserRefreshToken.belongsTo(User, {
+  foreignKey: { name: 'userId', field: 'user_id' },
+  as: 'user',
+});
+
 Coupon.hasMany(Order, {
   foreignKey: { name: 'couponId', field: 'coupon_id' },
   as: 'orders',
@@ -149,9 +175,15 @@ export {
   Banner,
   Coupon,
   User,
+  UserAddress,
+  UserRefreshToken,
+  UserOtp,
   ShippingSetting,
   Order,
   OrderItem,
+  USER_STATUSES,
+  ALL_USER_STATUSES,
+  ADDRESS_LABELS,
   ADMIN_ROLES,
   ALL_ADMIN_ROLES,
   ADMIN_STATUSES,
@@ -191,9 +223,15 @@ export default {
   Banner,
   Coupon,
   User,
+  UserAddress,
+  UserRefreshToken,
+  UserOtp,
   ShippingSetting,
   Order,
   OrderItem,
+  USER_STATUSES,
+  ALL_USER_STATUSES,
+  ADDRESS_LABELS,
   ADMIN_ROLES,
   ALL_ADMIN_ROLES,
   ADMIN_STATUSES,

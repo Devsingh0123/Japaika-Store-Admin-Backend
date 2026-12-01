@@ -103,7 +103,7 @@ export function decimalToMinorUnits(value) {
   return Math.round(num * 100);
 }
 
-function escapeLikeTerm(term) {
+export function escapeLikeTerm(term) {
   return String(term).replace(/[\\%_]/g, '\\$&');
 }
 
@@ -333,7 +333,7 @@ export function serializeAdminOrderDetail(order) {
   };
 }
 
-function buildDateRangeFilter(dateFrom, dateTo) {
+export function buildDateRangeFilter(dateFrom, dateTo) {
   let fromDate = null;
   let toDate = null;
 

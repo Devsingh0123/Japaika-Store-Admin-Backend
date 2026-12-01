@@ -223,6 +223,30 @@ export const PERMISSION_CATALOG = Object.freeze([
     description: 'Initiate live Razorpay refunds or record manual full and partial refunds.',
     requires: Object.freeze(['orders:read']),
   }),
+  Object.freeze({
+    key: 'users:read',
+    module: 'users',
+    moduleLabel: 'Customer Management',
+    label: 'View Customers',
+    description: 'View customer accounts, summary metrics, saved addresses, order history, and active session counts.',
+    requires: Object.freeze([]),
+  }),
+  Object.freeze({
+    key: 'users:update',
+    module: 'users',
+    moduleLabel: 'Customer Management',
+    label: 'Edit Customers',
+    description: 'Update editable customer contact details such as full name and phone number.',
+    requires: Object.freeze(['users:read']),
+  }),
+  Object.freeze({
+    key: 'users:block',
+    module: 'users',
+    moduleLabel: 'Customer Management',
+    label: 'Block & Unblock Customers',
+    description: 'Suspend or reactivate customer accounts and immediately revoke active sessions and pending OTPs.',
+    requires: Object.freeze(['users:read']),
+  }),
 ]);
 
 export const ALL_PERMISSION_KEYS = Object.freeze(PERMISSION_CATALOG.map((item) => item.key));

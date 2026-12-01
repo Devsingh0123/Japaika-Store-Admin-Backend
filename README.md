@@ -116,3 +116,9 @@ npm test
 | `POST` | `/api/v1/orders/:id/sync-payment` | `orders:payment:update` | Reconcile payment status against Razorpay Orders Payments API |
 | `POST` | `/api/v1/orders/:id/cancel` | `orders:cancel` | Cancel pre-shipment order with reason, atomic stock/coupon restoration & `paid → refund_pending` |
 | `POST` | `/api/v1/orders/:id/refund` | `orders:refund` | Execute live Razorpay refund or record manual full/partial refund with concurrency guard |
+| `GET` | `/api/v1/users/summary` | `users:read` | Customer summary counts (total, active, blocked, verified, with-orders) |
+| `GET` | `/api/v1/users` | `users:read` | Paginated customer directory with search, status, email verification, `hasOrders` & multi-currency spend aggregates |
+| `GET` | `/api/v1/users/:id` | `users:read` | Customer profile with saved addresses, active session count, order KPIs & latest 10 orders |
+| `PATCH` | `/api/v1/users/:id` | `users:update` | Update editable customer contact fields (`fullName`, `phone`) with audit log |
+| `POST` | `/api/v1/users/:id/block` | `users:block` | Block (`suspended`) customer account with reason and atomically revoke refresh tokens & pending OTPs |
+| `POST` | `/api/v1/users/:id/unblock` | `users:block` | Unblock (`active`) customer account while keeping historically revoked sessions revoked |
