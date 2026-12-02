@@ -175,6 +175,7 @@ export const createProductSchema = z.object({
   heightCm: nullablePositiveDecimalField('heightCm'),
   shippingNotes: nullableTextField(255, 'Shipping notes'),
   isFeatured: booleanField,
+  isBestSeller: booleanField,
   seoTitle: nullableTextField(160, 'SEO title'),
   seoDescription: nullableTextField(320, 'SEO description'),
   variants: z
@@ -213,6 +214,7 @@ export const updateProductSchema = z.object({
   heightCm: nullablePositiveDecimalField('heightCm'),
   shippingNotes: nullableTextField(255, 'Shipping notes'),
   isFeatured: booleanField,
+  isBestSeller: booleanField,
   seoTitle: nullableTextField(160, 'SEO title'),
   seoDescription: nullableTextField(320, 'SEO description'),
   variants: z
@@ -275,6 +277,7 @@ const listProductsQuerySchema = z.object({
     }),
   productType: z.enum(ALL_PRODUCT_TYPES).optional(),
   isFeatured: booleanField,
+  isBestSeller: booleanField,
   stockStatus: z.enum(['in_stock', 'low_stock', 'out_of_stock']).optional(),
   country: z
     .string()

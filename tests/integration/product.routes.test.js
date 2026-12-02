@@ -392,6 +392,7 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
       gstRate: 3,
       hsnCode: '7103',
       isFeatured: true,
+      isBestSeller: true,
       variantOptions: [
         { name: 'Metal', values: ['Silver', 'Gold'] },
         { name: 'Ring Size', values: ['14', '16'] },
@@ -436,6 +437,8 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
     createdProductIds.add(product.id);
 
     assert.equal(product.productType, 'variant');
+    assert.equal(product.isFeatured, true);
+    assert.equal(product.isBestSeller, true);
     assert.equal(product.media.length, 2);
     assert.equal(product.variants.length, 2);
     assert.deepEqual(product.variants[0].prices.US, {
@@ -462,7 +465,37 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
     assert.equal('minPrice' in listItem, false);
     assert.equal('maxPrice' in listItem, false);
     assert.equal(listItem.totalStock, 1);
+    assert.equal(listItem.isBestSeller, true);
     assert.ok(listItem.primaryImage.imageUrl);
+
+    // Best Seller filter (?isBestSeller=true / ?isBestSeller=false) works independently
+    const bestSellerFilterRes = await request(app)
+      .get(`/api/v1/products?search=${suffix}&isBestSeller=true`)
+      .set('Cookie', catalogCookie);
+    assert.equal(bestSellerFilterRes.status, 200);
+    assert.equal(bestSellerFilterRes.body.data.items.length, 1);
+
+    const nonBestSellerFilterRes = await request(app)
+      .get(`/api/v1/products?search=${suffix}&isBestSeller=false`)
+      .set('Cookie', catalogCookie);
+    assert.equal(nonBestSellerFilterRes.status, 200);
+    assert.equal(nonBestSellerFilterRes.body.data.items.length, 0);
+
+    // Toggle isBestSeller to false via PATCH /api/v1/products/:id
+    const unsetBestSellerRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({ isBestSeller: false });
+    assert.equal(unsetBestSellerRes.status, 200);
+    assert.equal(unsetBestSellerRes.body.data.product.isBestSeller, false);
+
+    // Restore isBestSeller back to true
+    const resetBestSellerRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({ isBestSeller: true });
+    assert.equal(resetBestSellerRes.status, 200);
+    assert.equal(resetBestSellerRes.body.data.product.isBestSeller, true);
 
     // Country filter (?country=US) returns the product
     const usFilterRes = await request(app)

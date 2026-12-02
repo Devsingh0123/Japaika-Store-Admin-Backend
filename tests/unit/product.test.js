@@ -21,6 +21,8 @@ import {
   sanitizeVariant,
   validateGstRate,
   sanitizeMediaItem,
+  sanitizeProductDetail,
+  sanitizeProductListItem,
 } from '../../services/product.service.js';
 import { CLOUDINARY_FOLDERS } from '../../services/media.service.js';
 import {
@@ -62,6 +64,7 @@ describe('Product, ProductVariant & ProductMedia models alignment with DATABASE_
         'height_cm',
         'shipping_notes',
         'is_featured',
+        'is_best_seller',
         'seo_title',
         'seo_description',
         'published_at',
@@ -278,5 +281,34 @@ describe('Product slug, SKU, option signature, regional pricing, GST & unified m
     assert.equal(sanitizedVideo.mediaType, 'video');
     assert.equal(sanitizedVideo.durationSeconds, 12.5);
     assert.equal(sanitizedVideo.isPrimary, false);
+
+    const serializedProduct = sanitizeProductListItem({
+      id: '33333333-3333-4333-8333-333333333333',
+      name: 'Ceylon Sapphire',
+      slug: 'ceylon-sapphire',
+      product_type: 'simple',
+      status: 'active',
+      gst_rate: 3,
+      is_featured: false,
+      is_best_seller: true,
+      variants: [],
+      media: [],
+      created_at: new Date('2026-12-02T10:00:00.000Z'),
+      updated_at: new Date('2026-12-02T10:00:00.000Z'),
+    });
+    assert.equal(serializedProduct.isFeatured, false);
+    assert.equal(serializedProduct.isBestSeller, true);
+
+    const serializedDefaultDetail = sanitizeProductDetail({
+      id: '44444444-4444-4444-8444-444444444444',
+      name: 'Rudraksha Mala',
+      slug: 'rudraksha-mala',
+      product_type: 'simple',
+      status: 'draft',
+      gst_rate: 0,
+      variants: [],
+      media: [],
+    });
+    assert.equal(serializedDefaultDetail.isBestSeller, false);
   });
 });

@@ -165,6 +165,12 @@ export default function defineProductModel(sequelize) {
         defaultValue: false,
         field: 'is_featured',
       },
+      isBestSeller: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+        field: 'is_best_seller',
+      },
       seoTitle: {
         type: DataTypes.STRING(160),
         allowNull: true,

@@ -418,6 +418,7 @@ export function sanitizeProductDetail(productInstance) {
       shippingNotes: plain.shippingNotes ?? plain.shipping_notes ?? null,
     },
     isFeatured: Boolean(plain.isFeatured ?? plain.is_featured ?? false),
+    isBestSeller: Boolean(plain.isBestSeller ?? plain.is_best_seller ?? false),
     seoTitle: plain.seoTitle ?? plain.seo_title ?? null,
     seoDescription: plain.seoDescription ?? plain.seo_description ?? null,
     publishedAt: publishedAt instanceof Date ? publishedAt.toISOString() : publishedAt,
@@ -478,6 +479,7 @@ export function sanitizeProductListItem(productInstance) {
     gstRate: detail.gstRate,
     hsnCode: detail.hsnCode,
     isFeatured: detail.isFeatured,
+    isBestSeller: detail.isBestSeller,
     variantCount: detail.variants.length,
     priceSummary,
     totalStock,
@@ -759,6 +761,7 @@ export async function listProducts({
   categoryId,
   productType,
   isFeatured,
+  isBestSeller,
   stockStatus,
   country,
   sortBy = 'createdAt',
@@ -780,6 +783,10 @@ export async function listProducts({
 
   if (typeof isFeatured === 'boolean') {
     where.isFeatured = isFeatured;
+  }
+
+  if (typeof isBestSeller === 'boolean') {
+    where.isBestSeller = isBestSeller;
   }
 
   const trimmedSearch = String(search || '').trim();
@@ -987,6 +994,7 @@ export async function createProduct(payload, files = {}) {
           heightCm: payload.heightCm ?? null,
           shippingNotes: payload.shippingNotes ?? null,
           isFeatured: Boolean(payload.isFeatured ?? false),
+          isBestSeller: Boolean(payload.isBestSeller ?? false),
           seoTitle: payload.seoTitle ?? null,
           seoDescription: payload.seoDescription ?? null,
           publishedAt: status === PRODUCT_STATUSES.ACTIVE ? now : null,
@@ -1173,6 +1181,7 @@ export async function updateProduct(id, payload) {
       'heightCm',
       'shippingNotes',
       'isFeatured',
+      'isBestSeller',
       'seoTitle',
       'seoDescription',
     ];
