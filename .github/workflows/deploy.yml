@@ -1,0 +1,27 @@
+name: Deploy admin-backend to cPanel
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    name: Upload files via FTP
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy files to Hosteaisa cPanel
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.4
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          # Optional if your host requires explicit FTPS or a non-default port:
+          # protocol: ftps
+          # port: 21
+          # Path relative to your FTP account root (must end with '/'):
+          server-dir: japaika-shop-admin-backend/
