@@ -3,7 +3,7 @@ name: Deploy admin-backend to cPanel
 on:
   push:
     branches:
-      - main
+      - master
 
 jobs:
   deploy:
