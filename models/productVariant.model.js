@@ -8,6 +8,18 @@ export const SUPPORTED_MARKETS = Object.freeze({
 export const SUPPORTED_COUNTRIES = Object.freeze(Object.keys(SUPPORTED_MARKETS));
 export const DEFAULT_COUNTRY = 'IN';
 
+export const DEFAULT_TAX_LABELS = Object.freeze({
+  IN: 'GST',
+  US: 'Tax',
+});
+
+export function createDefaultProductTaxes() {
+  return {
+    IN: { label: DEFAULT_TAX_LABELS.IN, rate: 0 },
+    US: { label: DEFAULT_TAX_LABELS.US, rate: 0 },
+  };
+}
+
 export default function defineProductVariantModel(sequelize) {
   return sequelize.define(
     'ProductVariant',

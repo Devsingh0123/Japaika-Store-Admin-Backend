@@ -115,7 +115,10 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
       slug: `pukhraj-${productId.slice(0, 8)}`,
       productType: 'simple',
       status: 'active',
-      gstRate: '3.00',
+      taxes: {
+        IN: { label: 'GST', rate: 3 },
+        US: { label: 'Tax', rate: 0 },
+      },
       hsnCode: '7103',
     });
 
@@ -244,7 +247,8 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
       optionValues: null,
       imageUrl: 'https://res.cloudinary.com/demo/image/upload/stone.webp',
       hsnCode: '7103',
-      gstRate: '3.00',
+      taxLabel: 'GST',
+      taxRate: '3.00',
       quantity,
       unitPrice: '2000.00',
       unitSalePrice: '1800.00',
@@ -342,6 +346,10 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
     assert.equal(modDetail.status, 200);
     assert.equal('razorpaySignature' in modDetail.body.data.order, false);
     assert.equal('razorpaySignature' in modDetail.body.data.order.payment, false);
+    assert.equal(modDetail.body.data.order.items.length, 1);
+    assert.equal(modDetail.body.data.order.items[0].taxLabel, 'GST');
+    assert.equal(modDetail.body.data.order.items[0].taxRate, '3.00');
+    assert.equal('gstRate' in modDetail.body.data.order.items[0], false);
 
     const modMutateForbidden = await request(app)
       .patch(`/api/v1/orders/${order.id}/status`)

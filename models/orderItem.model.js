@@ -65,11 +65,17 @@ export default function defineOrderItemModel(sequelize) {
         defaultValue: null,
         field: 'hsn_code',
       },
-      gstRate: {
+      taxLabel: {
+        type: DataTypes.STRING(32),
+        allowNull: false,
+        defaultValue: 'Tax',
+        field: 'tax_label',
+      },
+      taxRate: {
         type: DataTypes.DECIMAL(5, 2),
         allowNull: false,
         defaultValue: 0.0,
-        field: 'gst_rate',
+        field: 'tax_rate',
       },
       quantity: {
         type: DataTypes.INTEGER.UNSIGNED,

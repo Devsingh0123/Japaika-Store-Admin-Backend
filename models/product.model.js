@@ -1,4 +1,5 @@
 import { DataTypes } from 'sequelize';
+import { createDefaultProductTaxes } from './productVariant.model.js';
 
 export const PRODUCT_TYPES = Object.freeze({
   SIMPLE: 'simple',
@@ -14,8 +15,6 @@ export const PRODUCT_STATUSES = Object.freeze({
 });
 
 export const ALL_PRODUCT_STATUSES = Object.freeze(Object.values(PRODUCT_STATUSES));
-
-export const ALLOWED_GST_RATES = Object.freeze([0, 0.25, 3, 5, 12, 18, 28]);
 
 export default function defineProductModel(sequelize) {
   return sequelize.define(
@@ -93,11 +92,10 @@ export default function defineProductModel(sequelize) {
         defaultValue: null,
         field: 'variant_options',
       },
-      gstRate: {
-        type: DataTypes.DECIMAL(5, 2),
+      taxes: {
+        type: DataTypes.JSON,
         allowNull: false,
-        defaultValue: 0.0,
-        field: 'gst_rate',
+        defaultValue: createDefaultProductTaxes,
       },
       hsnCode: {
         type: DataTypes.STRING(16),

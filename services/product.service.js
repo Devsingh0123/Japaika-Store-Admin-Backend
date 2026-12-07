@@ -8,10 +8,11 @@ import {
   ProductMedia,
   PRODUCT_TYPES,
   PRODUCT_STATUSES,
-  ALLOWED_GST_RATES,
   PRODUCT_MEDIA_TYPES,
   SUPPORTED_MARKETS,
   SUPPORTED_COUNTRIES,
+  DEFAULT_TAX_LABELS,
+  createDefaultProductTaxes,
 } from '../models/index.js';
 import mediaService, { CLOUDINARY_FOLDERS } from './media.service.js';
 import {
@@ -232,17 +233,132 @@ export function normalizeAndValidatePrices(rawPrices) {
   return normalized;
 }
 
-export function validateGstRate(gstRate) {
-  const rate = Number(gstRate ?? 0);
-  if (!ALLOWED_GST_RATES.includes(rate)) {
+export function sanitizeProductTaxes(rawTaxes) {
+  const parsed = parseJsonField(rawTaxes, {});
+  const defaults = createDefaultProductTaxes();
+  const result = {};
+
+  for (const country of SUPPORTED_COUNTRIES) {
+    const entry = parsed && typeof parsed === 'object' ? parsed[country] : null;
+    const rawLabel =
+      entry && typeof entry === 'object' && typeof entry.label === 'string'
+        ? entry.label.trim()
+        : '';
+    const label = rawLabel ? rawLabel.slice(0, 32) : defaults[country].label;
+
+    const rawRate = entry && typeof entry === 'object' ? Number(entry.rate) : NaN;
+    const rate =
+      Number.isFinite(rawRate) && rawRate >= 0 && rawRate <= 100
+        ? Math.round(rawRate * 100) / 100
+        : defaults[country].rate;
+
+    result[country] = { label, rate };
+  }
+
+  return result;
+}
+
+function normalizeCountryTaxEntry(country, rawEntry, fallbackEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
     throw new AppError(
       400,
       'VALIDATION_ERROR',
-      `gstRate must be one of the standard GST slabs: ${ALLOWED_GST_RATES.join(', ')}.`,
-      [{ field: 'gstRate', message: 'Invalid GST slab.' }]
+      `Tax configuration for ${country} must be an object containing label and rate.`,
+      [{ field: `taxes.${country}`, message: 'Invalid tax entry object.' }]
     );
   }
-  return rate;
+
+  let label = fallbackEntry.label;
+  if (rawEntry.label !== undefined) {
+    if (typeof rawEntry.label !== 'string') {
+      throw new AppError(400, 'VALIDATION_ERROR', `Tax label for ${country} must be a string.`, [
+        { field: `taxes.${country}.label`, message: 'Invalid tax label type.' },
+      ]);
+    }
+    const trimmed = rawEntry.label.trim();
+    if (!trimmed || trimmed.length > 32) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `Tax label for ${country} must be between 1 and 32 characters.`,
+        [{ field: `taxes.${country}.label`, message: 'Tax label must be 1 to 32 characters.' }]
+      );
+    }
+    label = trimmed;
+  }
+
+  let rate = fallbackEntry.rate;
+  if (rawEntry.rate !== undefined) {
+    if (
+      rawEntry.rate === null ||
+      rawEntry.rate === '' ||
+      typeof rawEntry.rate === 'boolean'
+    ) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `Tax rate for ${country} must be a number between 0 and 100.`,
+        [{ field: `taxes.${country}.rate`, message: 'Invalid tax rate.' }]
+      );
+    }
+    const numRate = Number(rawEntry.rate);
+    if (!Number.isFinite(numRate) || numRate < 0 || numRate > 100) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `Tax rate for ${country} must be a number between 0 and 100.`,
+        [{ field: `taxes.${country}.rate`, message: 'Tax rate out of allowed range (0–100).' }]
+      );
+    }
+    if (Math.abs(numRate * 100 - Math.round(numRate * 100)) > 1e-6) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `Tax rate for ${country} supports at most 2 decimal places.`,
+        [{ field: `taxes.${country}.rate`, message: 'Tax rate precision exceeds 2 decimal places.' }]
+      );
+    }
+    rate = Math.round(numRate * 100) / 100;
+  }
+
+  return { label, rate };
+}
+
+export function normalizeAndValidateTaxes(rawTaxes, existingTaxes = null) {
+  const base = existingTaxes ? sanitizeProductTaxes(existingTaxes) : createDefaultProductTaxes();
+
+  if (rawTaxes === undefined || rawTaxes === null) {
+    return base;
+  }
+
+  if (typeof rawTaxes !== 'object' || Array.isArray(rawTaxes)) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'taxes must be an object keyed by supported country codes.',
+      [{ field: 'taxes', message: 'Invalid taxes format.' }]
+    );
+  }
+
+  for (const [rawKey, rawEntry] of Object.entries(rawTaxes)) {
+    const country = String(rawKey).trim().toUpperCase();
+    if (!SUPPORTED_COUNTRIES.includes(country)) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `Unsupported country "${rawKey}" in taxes. Supported countries: ${SUPPORTED_COUNTRIES.join(', ')}.`,
+        [{ field: `taxes.${rawKey}`, message: 'Unsupported country code.' }]
+      );
+    }
+
+    const fallback = base[country] || {
+      label: DEFAULT_TAX_LABELS[country] || 'Tax',
+      rate: 0,
+    };
+    base[country] = normalizeCountryTaxEntry(country, rawEntry, fallback);
+  }
+
+  return base;
 }
 
 function formatMoney(val) {
@@ -407,7 +523,7 @@ export function sanitizeProductDetail(productInstance) {
     careInstructions: plain.careInstructions ?? plain.care_instructions ?? null,
     specifications: parseJsonField(plain.specifications, []),
     variantOptions: parseJsonField(plain.variantOptions ?? plain.variant_options, null),
-    gstRate: formatMoney(plain.gstRate ?? plain.gst_rate ?? 0),
+    taxes: sanitizeProductTaxes(plain.taxes),
     hsnCode: plain.hsnCode ?? plain.hsn_code ?? null,
     certificate: sanitizeCertificate(plain),
     shipping: {
@@ -476,7 +592,7 @@ export function sanitizeProductListItem(productInstance) {
       ? { id: detail.category.id, name: detail.category.name, slug: detail.category.slug }
       : null,
     primaryImage,
-    gstRate: detail.gstRate,
+    taxes: detail.taxes,
     hsnCode: detail.hsnCode,
     isFeatured: detail.isFeatured,
     isBestSeller: detail.isBestSeller,
@@ -899,7 +1015,7 @@ export async function createProduct(payload, files = {}) {
   const productType = payload.productType || PRODUCT_TYPES.SIMPLE;
   const status = payload.status || PRODUCT_STATUSES.DRAFT;
   const slug = resolveAndValidateProductSlug(payload.slug, payload.name);
-  const gstRate = validateGstRate(payload.gstRate ?? 0);
+  const taxes = normalizeAndValidateTaxes(payload.taxes);
 
   await ensureProductSlugAvailable(slug);
   await validateCategoryAssignment(
@@ -982,7 +1098,7 @@ export async function createProduct(payload, files = {}) {
           careInstructions: payload.careInstructions ?? null,
           specifications: payload.specifications ?? null,
           variantOptions,
-          gstRate,
+          taxes,
           hsnCode: payload.hsnCode ?? null,
           certificateUrl: uploadedCertificate?.certificateUrl ?? null,
           certificatePublicId: uploadedCertificate?.certificatePublicId ?? null,
@@ -1107,8 +1223,10 @@ export async function updateProduct(id, payload) {
     nextStatus === PRODUCT_STATUSES.ACTIVE
   );
 
-  const nextGstRate =
-    payload.gstRate !== undefined ? validateGstRate(payload.gstRate) : Number(product.gstRate);
+  const nextTaxes =
+    payload.taxes !== undefined
+      ? normalizeAndValidateTaxes(payload.taxes, product.taxes)
+      : sanitizeProductTaxes(product.taxes);
 
   const nextVariantOptions =
     nextProductType === PRODUCT_TYPES.SIMPLE
@@ -1162,7 +1280,7 @@ export async function updateProduct(id, payload) {
       productType: nextProductType,
       status: nextStatus,
       categoryId: nextCategoryId,
-      gstRate: nextGstRate,
+      taxes: nextTaxes,
       variantOptions: nextVariantOptions,
     };
 

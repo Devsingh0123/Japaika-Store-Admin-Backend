@@ -19,7 +19,8 @@ import {
   buildOptionSignature,
   normalizeAndValidatePrices,
   sanitizeVariant,
-  validateGstRate,
+  sanitizeProductTaxes,
+  normalizeAndValidateTaxes,
   sanitizeMediaItem,
   sanitizeProductDetail,
   sanitizeProductListItem,
@@ -52,7 +53,7 @@ describe('Product, ProductVariant & ProductMedia models alignment with DATABASE_
         'care_instructions',
         'specifications',
         'variant_options',
-        'gst_rate',
+        'taxes',
         'hsn_code',
         'certificate_url',
         'certificate_public_id',
@@ -132,7 +133,7 @@ describe('Product, ProductVariant & ProductMedia models alignment with DATABASE_
   });
 });
 
-describe('Product slug, SKU, option signature, regional pricing, GST & unified media helpers', () => {
+describe('Product slug, SKU, option signature, regional pricing, country taxes & unified media helpers', () => {
   it('generates and validates product slugs and SKUs', () => {
     assert.equal(
       slugifyProduct('  Ceylon Yellow Sapphire (Pukhraj) 5.25 Ratti! '),
@@ -231,9 +232,48 @@ describe('Product slug, SKU, option signature, regional pricing, GST & unified m
     assert.equal('salePrice' in sanitized, false);
     assert.equal('effectivePrice' in sanitized, false);
 
-    assert.equal(validateGstRate(3), 3);
-    assert.equal(validateGstRate(0.25), 0.25);
-    assert.throws(() => validateGstRate(10), {
+    const defaultTaxes = normalizeAndValidateTaxes(undefined);
+    assert.deepEqual(defaultTaxes, {
+      IN: { label: 'GST', rate: 0 },
+      US: { label: 'Tax', rate: 0 },
+    });
+
+    const updatedTaxes = normalizeAndValidateTaxes(
+      {
+        IN: { label: 'GST', rate: 3 },
+        US: { label: 'Sales Tax', rate: 8.25 },
+      },
+      defaultTaxes
+    );
+    assert.deepEqual(updatedTaxes, {
+      IN: { label: 'GST', rate: 3 },
+      US: { label: 'Sales Tax', rate: 8.25 },
+    });
+
+    const partialTaxes = normalizeAndValidateTaxes(
+      { US: { rate: 6.5 } },
+      updatedTaxes
+    );
+    assert.deepEqual(partialTaxes, {
+      IN: { label: 'GST', rate: 3 },
+      US: { label: 'Sales Tax', rate: 6.5 },
+    });
+
+    assert.deepEqual(sanitizeProductTaxes({ IN: { label: 'GST', rate: 5 } }), {
+      IN: { label: 'GST', rate: 5 },
+      US: { label: 'Tax', rate: 0 },
+    });
+
+    assert.throws(() => normalizeAndValidateTaxes({ GB: { label: 'VAT', rate: 20 } }), {
+      code: 'VALIDATION_ERROR',
+    });
+    assert.throws(() => normalizeAndValidateTaxes({ IN: { label: '   ', rate: 3 } }), {
+      code: 'VALIDATION_ERROR',
+    });
+    assert.throws(() => normalizeAndValidateTaxes({ US: { label: 'Tax', rate: 101 } }), {
+      code: 'VALIDATION_ERROR',
+    });
+    assert.throws(() => normalizeAndValidateTaxes({ US: { label: 'Tax', rate: 8.125 } }), {
       code: 'VALIDATION_ERROR',
     });
   });
@@ -288,7 +328,7 @@ describe('Product slug, SKU, option signature, regional pricing, GST & unified m
       slug: 'ceylon-sapphire',
       product_type: 'simple',
       status: 'active',
-      gst_rate: 3,
+      taxes: { IN: { label: 'GST', rate: 3 }, US: { label: 'Tax', rate: 0 } },
       is_featured: false,
       is_best_seller: true,
       variants: [],
@@ -298,6 +338,11 @@ describe('Product slug, SKU, option signature, regional pricing, GST & unified m
     });
     assert.equal(serializedProduct.isFeatured, false);
     assert.equal(serializedProduct.isBestSeller, true);
+    assert.deepEqual(serializedProduct.taxes, {
+      IN: { label: 'GST', rate: 3 },
+      US: { label: 'Tax', rate: 0 },
+    });
+    assert.equal('gstRate' in serializedProduct, false);
 
     const serializedDefaultDetail = sanitizeProductDetail({
       id: '44444444-4444-4444-8444-444444444444',
@@ -305,10 +350,11 @@ describe('Product slug, SKU, option signature, regional pricing, GST & unified m
       slug: 'rudraksha-mala',
       product_type: 'simple',
       status: 'draft',
-      gst_rate: 0,
+      taxes: { IN: { label: 'GST', rate: 0 }, US: { label: 'Tax', rate: 0 } },
       variants: [],
       media: [],
     });
     assert.equal(serializedDefaultDetail.isBestSeller, false);
+    assert.equal('gstRate' in serializedDefaultDetail, false);
   });
 });

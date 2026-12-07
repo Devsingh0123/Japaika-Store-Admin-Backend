@@ -90,6 +90,9 @@ describe('Order models, transitions, serializers, Razorpay & Invoice Proxy unit 
     assert.equal(Order.rawAttributes.razorpaySignature.field, 'razorpay_signature');
     assert.equal(Order.rawAttributes.stockRestored.field, 'stock_restored');
     assert.equal(OrderItem.rawAttributes.unitEffectivePrice.field, 'unit_effective_price');
+    assert.equal(OrderItem.rawAttributes.taxLabel.field, 'tax_label');
+    assert.equal(OrderItem.rawAttributes.taxRate.field, 'tax_rate');
+    assert.equal('gstRate' in OrderItem.rawAttributes, false);
   });
 
   it('resolves UUID or orderNumber lookup and rejects malformed identifiers', () => {
@@ -185,13 +188,39 @@ describe('Order models, transitions, serializers, Razorpay & Invoice Proxy unit 
       razorpayPaymentId: 'pay_123',
       razorpaySignature: 'secret_hmac_signature_should_never_leak',
       stockRestored: false,
-      items: [],
+      items: [
+        {
+          id: '22222222-2222-4222-8222-222222222222',
+          productId: '33333333-3333-4333-8333-333333333333',
+          variantId: '44444444-4444-4444-8444-444444444444',
+          productName: 'Blue Sapphire',
+          variantTitle: 'Default',
+          sku: 'JPK-BS-01',
+          hsnCode: '7103',
+          taxLabel: 'GST',
+          taxRate: '3.00',
+          quantity: 1,
+          unitPrice: '900.00',
+          unitSalePrice: null,
+          unitEffectivePrice: '900.00',
+          lineTotal: '900.00',
+          taxAmount: '26.21',
+          productImageUrl: null,
+          certificateUrl: null,
+        },
+      ],
     });
 
     assert.equal('razorpaySignature' in serialized, false);
     assert.equal('razorpaySignature' in serialized.payment, false);
     assert.equal(serialized.payment.razorpayOrderId, 'order_123');
     assert.equal(serialized.payment.razorpayPaymentId, 'pay_123');
+    assert.equal(serialized.items.length, 1);
+    assert.equal(serialized.items[0].hsnCode, '7103');
+    assert.equal(serialized.items[0].taxLabel, 'GST');
+    assert.equal(serialized.items[0].taxRate, '3.00');
+    assert.equal(serialized.items[0].taxAmount, '26.21');
+    assert.equal('gstRate' in serialized.items[0], false);
     assert.equal(CANCELLED_BY_ACTORS.ADMIN, 'admin');
   });
 

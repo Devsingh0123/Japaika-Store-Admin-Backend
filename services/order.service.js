@@ -203,7 +203,8 @@ export function serializeOrderItem(item) {
     optionValues: parseJsonField(item.optionValues, null),
     imageUrl: item.imageUrl ?? null,
     hsnCode: item.hsnCode ?? null,
-    gstRate: formatMinorUnits(decimalToMinorUnits(item.gstRate)),
+    taxLabel: item.taxLabel ?? 'Tax',
+    taxRate: formatMinorUnits(decimalToMinorUnits(item.taxRate)),
     quantity: Number(item.quantity),
     unitPrice: formatMinorUnits(decimalToMinorUnits(item.unitPrice)),
     unitSalePrice:

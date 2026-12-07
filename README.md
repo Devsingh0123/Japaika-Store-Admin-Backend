@@ -77,9 +77,9 @@ npm test
 | `PATCH` | `/api/v1/categories/:id` | `categories:update` | Update category/subcategory or replace/remove Cloudinary image |
 | `DELETE` | `/api/v1/categories/:id` | `categories:delete` | Soft-delete category (if no subcategories/products) & delete Cloudinary image |
 | `GET` | `/api/v1/products` | `products:read` | Paginated product list with search, status, category, type, `isFeatured`, `isBestSeller`, `stockStatus`, & `country` (`IN` \| `US`) filters and `priceSummary` |
-| `GET` | `/api/v1/products/:id` | `products:read` | Full product detail with category, variants (`prices` by country `IN`/`US`), unified `media` (images & videos), `isFeatured`, `isBestSeller`, certificate & shipping |
-| `POST` | `/api/v1/products` | `products:create` | Single-page product creation with regional `IN`/`US` pricing (Save Draft or Publish; JSON or `multipart/form-data` with `media` & `certificate`) |
-| `PATCH` | `/api/v1/products/:id` | `products:update` | Update product metadata (`isFeatured`, `isBestSeller`, etc.), specifications, variant options & variants (including `IN`/`US` `prices`) |
+| `GET` | `/api/v1/products/:id` | `products:read` | Full product detail with category, `taxes` (`IN`/`US`), variants (`prices` by country `IN`/`US`), unified `media` (images & videos), `isFeatured`, `isBestSeller`, certificate & shipping |
+| `POST` | `/api/v1/products` | `products:create` | Single-page product creation with regional `IN`/`US` pricing & `taxes` (Save Draft or Publish; JSON or `multipart/form-data` with `media` & `certificate`) |
+| `PATCH` | `/api/v1/products/:id` | `products:update` | Update product metadata (`taxes`, `isFeatured`, `isBestSeller`, etc.), specifications, variant options & variants (including `IN`/`US` `prices`) |
 | `PATCH` | `/api/v1/products/:id/status` | `products:publish` | Transition product status (`draft`, `active`, `archived`) with publish validation |
 | `PATCH` | `/api/v1/products/:id/variants/:variantId/stock` | `inventory:update` | Update variant stock quantity, low-stock threshold, or active toggle |
 | `DELETE` | `/api/v1/products/:id` | `products:delete` | Soft-delete product & variants and clean up Cloudinary media (`image` / `video`) & certificate |

@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   ALL_PRODUCT_TYPES,
   ALL_PRODUCT_STATUSES,
-  ALLOWED_GST_RATES,
   SUPPORTED_COUNTRIES,
 } from '../models/index.js';
 import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
@@ -137,12 +136,44 @@ const hsnCodeField = z
     message: 'HSN code must be a 4 to 8 digit number.',
   });
 
-const gstRateField = z
-  .union([z.number(), z.string()])
+const taxEntrySchema = z
+  .object({
+    label: z
+      .string({ error: 'Tax label must be a string.' })
+      .trim()
+      .min(1, 'Tax label cannot be empty.')
+      .max(32, 'Tax label must not exceed 32 characters.')
+      .optional(),
+    rate: z
+      .union([z.number(), z.string()])
+      .optional()
+      .transform((val) => {
+        if (val === undefined) return undefined;
+        if (typeof val === 'string' && val.trim() === '') return NaN;
+        return Number(val);
+      })
+      .refine(
+        (val) => val === undefined || (Number.isFinite(val) && val >= 0 && val <= 100),
+        { message: 'Tax rate must be a number between 0 and 100.' }
+      ),
+  })
+  .strict();
+
+const taxesField = z
+  .union([z.record(z.string(), taxEntrySchema), z.null()])
   .optional()
-  .transform((val) => (val === undefined || val === '' ? undefined : Number(val)))
-  .refine((val) => val === undefined || ALLOWED_GST_RATES.includes(val), {
-    message: `gstRate must be one of: ${ALLOWED_GST_RATES.join(', ')}.`,
+  .superRefine((val, ctx) => {
+    if (!val) return;
+    for (const key of Object.keys(val)) {
+      const normalizedCountry = key.trim().toUpperCase();
+      if (!SUPPORTED_COUNTRIES.includes(normalizedCountry)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `Unsupported country "${key}" in taxes. Supported countries: ${SUPPORTED_COUNTRIES.join(', ')}.`,
+        });
+      }
+    }
   });
 
 export const createProductSchema = z.object({
@@ -166,7 +197,7 @@ export const createProductSchema = z.object({
   variantOptions: z
     .union([z.array(variantOptionItemSchema).max(5), z.null()])
     .optional(),
-  gstRate: gstRateField,
+  taxes: taxesField,
   hsnCode: hsnCodeField,
   certificateLabel: nullableTextField(150, 'Certificate label'),
   weightGrams: nullablePositiveIntField('weightGrams'),
@@ -205,7 +236,7 @@ export const updateProductSchema = z.object({
   variantOptions: z
     .union([z.array(variantOptionItemSchema).max(5), z.null()])
     .optional(),
-  gstRate: gstRateField,
+  taxes: taxesField,
   hsnCode: hsnCodeField,
   certificateLabel: nullableTextField(150, 'Certificate label'),
   weightGrams: nullablePositiveIntField('weightGrams'),

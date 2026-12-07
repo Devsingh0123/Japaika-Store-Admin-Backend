@@ -212,7 +212,10 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
         name: `Natural Pearl (Moti) ${suffix}`,
         productType: 'simple',
         status: 'draft',
-        gstRate: 3,
+        taxes: {
+          IN: { label: 'GST', rate: 3 },
+          US: { label: 'Tax', rate: 0 },
+        },
         hsnCode: '7101',
         specifications: [
           { key: 'Origin', value: 'South Sea' },
@@ -389,7 +392,10 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
       productType: 'variant',
       status: 'active',
       categoryId: category.id,
-      gstRate: 3,
+      taxes: {
+        IN: { label: 'GST', rate: 3 },
+        US: { label: 'Tax', rate: 0 },
+      },
       hsnCode: '7103',
       isFeatured: true,
       isBestSeller: true,
@@ -603,5 +609,42 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
       .set('Cookie', modCookie)
       .send({ stockQuantity: 10 });
     assert.equal(modStockForbidden.status, 403);
+
+    // Partial country tax update merges US without clobbering IN and omits legacy gstRate
+    const taxPatchRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({
+        taxes: {
+          US: { label: 'Sales Tax', rate: 8.25 },
+        },
+      });
+    assert.equal(taxPatchRes.status, 200);
+    assert.deepEqual(taxPatchRes.body.data.product.taxes, {
+      IN: { label: 'GST', rate: 3 },
+      US: { label: 'Sales Tax', rate: 8.25 },
+    });
+    assert.equal('gstRate' in taxPatchRes.body.data.product, false);
+
+    // Reject unsupported country code or out-of-range tax rate with 400
+    const badTaxCountryRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({
+        taxes: {
+          GB: { label: 'VAT', rate: 20 },
+        },
+      });
+    assert.equal(badTaxCountryRes.status, 400);
+
+    const badTaxRateRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({
+        taxes: {
+          US: { label: 'Sales Tax', rate: 105 },
+        },
+      });
+    assert.equal(badTaxRateRes.status, 400);
   });
 });
