@@ -8,6 +8,7 @@ export const CLOUDINARY_FOLDERS = Object.freeze({
   PRODUCTS: 'japaika-ecom/products',
   CERTIFICATES: 'japaika-ecom/certificates',
   BANNERS: 'japaika-ecom/banners',
+  REVIEWS: 'japaika-ecom/reviews',
 });
 
 function hasCloudinaryCredentials() {

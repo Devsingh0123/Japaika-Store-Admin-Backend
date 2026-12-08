@@ -53,6 +53,12 @@ import defineLegalPageModel, {
   ALL_LEGAL_PAGE_STATUSES,
 } from './legalPage.model.js';
 import defineFaqModel, { FAQ_STATUSES, ALL_FAQ_STATUSES } from './faq.model.js';
+import defineReviewModel, {
+  REVIEW_SOURCES,
+  ALL_REVIEW_SOURCES,
+  REVIEW_STATUSES,
+  ALL_REVIEW_STATUSES,
+} from './review.model.js';
 
 const Admin = defineAdminModel(sequelize);
 const AdminRefreshToken = defineAdminRefreshTokenModel(sequelize);
@@ -71,6 +77,7 @@ const Order = defineOrderModel(sequelize);
 const OrderItem = defineOrderItemModel(sequelize);
 const LegalPage = defineLegalPageModel(sequelize);
 const Faq = defineFaqModel(sequelize);
+const Review = defineReviewModel(sequelize);
 
 Admin.hasMany(AdminRefreshToken, {
   foreignKey: { name: 'adminId', field: 'admin_id' },
@@ -212,6 +219,66 @@ Faq.belongsTo(Admin, {
   as: 'updatedByAdmin',
 });
 
+Product.hasMany(Review, {
+  foreignKey: { name: 'productId', field: 'product_id' },
+  as: 'reviews',
+});
+
+Review.belongsTo(Product, {
+  foreignKey: { name: 'productId', field: 'product_id' },
+  as: 'product',
+});
+
+User.hasMany(Review, {
+  foreignKey: { name: 'userId', field: 'user_id' },
+  as: 'reviews',
+});
+
+Review.belongsTo(User, {
+  foreignKey: { name: 'userId', field: 'user_id' },
+  as: 'user',
+});
+
+Order.hasMany(Review, {
+  foreignKey: { name: 'orderId', field: 'order_id' },
+  as: 'reviews',
+});
+
+Review.belongsTo(Order, {
+  foreignKey: { name: 'orderId', field: 'order_id' },
+  as: 'order',
+});
+
+Admin.hasMany(Review, {
+  foreignKey: { name: 'moderatedByAdminId', field: 'moderated_by_admin_id' },
+  as: 'moderatedReviews',
+});
+
+Review.belongsTo(Admin, {
+  foreignKey: { name: 'moderatedByAdminId', field: 'moderated_by_admin_id' },
+  as: 'moderatedByAdmin',
+});
+
+Admin.hasMany(Review, {
+  foreignKey: { name: 'createdByAdminId', field: 'created_by_admin_id' },
+  as: 'createdReviews',
+});
+
+Review.belongsTo(Admin, {
+  foreignKey: { name: 'createdByAdminId', field: 'created_by_admin_id' },
+  as: 'createdByAdmin',
+});
+
+Admin.hasMany(Review, {
+  foreignKey: { name: 'updatedByAdminId', field: 'updated_by_admin_id' },
+  as: 'updatedReviews',
+});
+
+Review.belongsTo(Admin, {
+  foreignKey: { name: 'updatedByAdminId', field: 'updated_by_admin_id' },
+  as: 'updatedByAdmin',
+});
+
 export {
   sequelize,
   Admin,
@@ -235,6 +302,11 @@ export {
   Faq,
   FAQ_STATUSES,
   ALL_FAQ_STATUSES,
+  Review,
+  REVIEW_SOURCES,
+  ALL_REVIEW_SOURCES,
+  REVIEW_STATUSES,
+  ALL_REVIEW_STATUSES,
   USER_STATUSES,
   ALL_USER_STATUSES,
   ADDRESS_LABELS,
@@ -290,6 +362,11 @@ export default {
   Faq,
   FAQ_STATUSES,
   ALL_FAQ_STATUSES,
+  Review,
+  REVIEW_SOURCES,
+  ALL_REVIEW_SOURCES,
+  REVIEW_STATUSES,
+  ALL_REVIEW_STATUSES,
   USER_STATUSES,
   ALL_USER_STATUSES,
   ADDRESS_LABELS,

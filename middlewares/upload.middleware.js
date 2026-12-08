@@ -4,6 +4,7 @@ import { AppError } from '../utils/http.js';
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_VIDEO_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
 export const MAX_PRODUCT_MEDIA = 10;
+export const MAX_REVIEW_IMAGES = 5;
 
 export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/jpeg',
@@ -123,24 +124,26 @@ export function hasValidCertificateSignature(buffer, mimetype) {
   return ALLOWED_IMAGE_MIME_TYPES.has(mimetype) && hasValidImageSignature(buffer);
 }
 
+function imageOnlyFileFilter(_req, file, cb) {
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(file.mimetype)) {
+    return cb(
+      new AppError(
+        400,
+        'INVALID_IMAGE_FILE',
+        'Only JPEG, PNG, WebP, and AVIF image files are allowed.'
+      )
+    );
+  }
+  return cb(null, true);
+}
+
 const imageOnlyUpload = multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: MAX_IMAGE_SIZE_BYTES,
     files: 1,
   },
-  fileFilter(_req, file, cb) {
-    if (!ALLOWED_IMAGE_MIME_TYPES.has(file.mimetype)) {
-      return cb(
-        new AppError(
-          400,
-          'INVALID_IMAGE_FILE',
-          'Only JPEG, PNG, WebP, and AVIF image files are allowed.'
-        )
-      );
-    }
-    return cb(null, true);
-  },
+  fileFilter: imageOnlyFileFilter,
 });
 
 const productMediaUpload = multer({
@@ -189,18 +192,16 @@ const bannerImagesUpload = multer({
     fileSize: MAX_IMAGE_SIZE_BYTES,
     files: 2,
   },
-  fileFilter(_req, file, cb) {
-    if (!ALLOWED_IMAGE_MIME_TYPES.has(file.mimetype)) {
-      return cb(
-        new AppError(
-          400,
-          'INVALID_IMAGE_FILE',
-          'Only JPEG, PNG, WebP, and AVIF image files are allowed.'
-        )
-      );
-    }
-    return cb(null, true);
+  fileFilter: imageOnlyFileFilter,
+});
+
+const reviewImagesUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_IMAGE_SIZE_BYTES,
+    files: MAX_REVIEW_IMAGES,
   },
+  fileFilter: imageOnlyFileFilter,
 });
 
 const productCreateUpload = multer({
@@ -435,6 +436,45 @@ export function uploadBannerImages() {
               'Uploaded file content does not match a valid JPEG, PNG, WebP, or AVIF image.'
             )
           );
+        }
+      }
+
+      return next();
+    });
+  };
+}
+
+export function uploadReviewImages(fieldName = 'images', maxCount = MAX_REVIEW_IMAGES) {
+  const arrayMiddleware = reviewImagesUpload.array(fieldName, maxCount);
+
+  return (req, res, next) => {
+    if (!req.is('multipart/form-data')) {
+      return next();
+    }
+
+    arrayMiddleware(req, res, (err) => {
+      if (err) {
+        return next(formatMulterError(err, 'INVALID_IMAGE_FILE'));
+      }
+
+      const files = req.files || [];
+      for (const file of files) {
+        if (!hasValidImageSignature(file.buffer)) {
+          return next(
+            new AppError(
+              400,
+              'INVALID_IMAGE_FILE',
+              'Uploaded file content does not match a valid JPEG, PNG, WebP, or AVIF image.'
+            )
+          );
+        }
+      }
+
+      if (typeof req.body?.payload === 'string') {
+        try {
+          req.body = JSON.parse(req.body.payload);
+        } catch {
+          return next(new AppError(400, 'INVALID_JSON', 'Malformed JSON in multipart payload field.'));
         }
       }
 

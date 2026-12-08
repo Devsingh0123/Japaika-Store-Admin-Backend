@@ -19,6 +19,7 @@ import {
   MAX_PRODUCT_MEDIA,
   ALLOWED_IMAGE_MIME_TYPES,
 } from '../middlewares/upload.middleware.js';
+import { getRatingSummary, getRatingSummariesForProducts } from './review.service.js';
 import { AppError } from '../utils/http.js';
 
 export const PRODUCT_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -970,9 +971,13 @@ export async function listProducts({
   const totalItems = items.length;
   const offset = (page - 1) * limit;
   const pagedItems = items.slice(offset, offset + limit);
+  const ratingSummaries = await getRatingSummariesForProducts(pagedItems.map((item) => item.id));
 
   return {
-    items: pagedItems,
+    items: pagedItems.map((item) => ({
+      ...item,
+      ratingSummary: ratingSummaries.get(item.id) || { averageRating: 0, totalReviews: 0 },
+    })),
     pagination: {
       page,
       limit,
@@ -1008,7 +1013,11 @@ export async function getProductById(id) {
     throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
   }
 
-  return sanitizeProductDetail(product);
+  const ratingSummary = await getRatingSummary({ productId: product.id });
+  return {
+    ...sanitizeProductDetail(product),
+    ratingSummary,
+  };
 }
 
 export async function createProduct(payload, files = {}) {

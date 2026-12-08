@@ -138,3 +138,10 @@ npm test
 | `PATCH` | `/api/v1/faqs/:id` | `faqs:update` | Update FAQ question, answer, optional category, or display sort order |
 | `PATCH` | `/api/v1/faqs/:id/status` | `faqs:publish` | Publish draft FAQ (`published`) or revert live FAQ back to `draft` |
 | `DELETE` | `/api/v1/faqs/:id` | `faqs:delete` | Soft-delete FAQ (`paranoid: true`) |
+| `GET` | `/api/v1/reviews/summary` | `reviews:read` | Review moderation KPIs (`pending`/`approved`/`rejected`, `customer`/`admin`, verified, with-images) & star rating summary (`?productId` optional) |
+| `GET` | `/api/v1/reviews` | `reviews:read` | Paginated reviews directory with `search`, `productId`, `userId`, `orderId`, `status`, `source`, `rating`, `verifiedOnly`, `withImages` & sorting |
+| `GET` | `/api/v1/reviews/:id` | `reviews:read` | Full review detail including product, customer, order, images, internal `moderationNote` & admin attribution |
+| `POST` | `/api/v1/reviews` | `reviews:create` | Add genuine customer review (`source: 'admin'`; JSON or `multipart/form-data` with up to 5 `images`; direct `approved`/`rejected` requires `reviews:moderate`) |
+| `PATCH` | `/api/v1/reviews/:id` | `reviews:update` | Edit admin-added (`source: 'admin'`) review (JSON or `multipart/form-data`); blocks customer review edits with `400 REVIEW_CONTENT_LOCKED` |
+| `PATCH` | `/api/v1/reviews/:id/status` | `reviews:moderate` | Moderate any review (`pending` / `approved` / `rejected`) with optional internal `moderationNote` & actor attribution |
+| `DELETE` | `/api/v1/reviews/:id` | `reviews:delete` | Soft-delete review (`paranoid: true`) and clean up `japaika-ecom/reviews` Cloudinary assets best-effort |

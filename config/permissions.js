@@ -327,6 +327,46 @@ export const PERMISSION_CATALOG = Object.freeze([
     description: 'Soft-delete FAQs cleanly from active management views.',
     requires: Object.freeze(['faqs:read']),
   }),
+  Object.freeze({
+    key: 'reviews:read',
+    module: 'reviews',
+    moduleLabel: 'Reviews & Ratings',
+    label: 'View Reviews & Rating Summaries',
+    description: 'View review moderation KPIs, rating breakdowns, customer reviews, and moderation notes.',
+    requires: Object.freeze([]),
+  }),
+  Object.freeze({
+    key: 'reviews:create',
+    module: 'reviews',
+    moduleLabel: 'Reviews & Ratings',
+    label: 'Add Admin Reviews',
+    description: 'Add genuine customer feedback reviews for products manually from admin.',
+    requires: Object.freeze(['reviews:read', 'products:read']),
+  }),
+  Object.freeze({
+    key: 'reviews:update',
+    module: 'reviews',
+    moduleLabel: 'Reviews & Ratings',
+    label: 'Edit Admin Reviews',
+    description: 'Edit admin-added reviews while keeping customer-submitted review content immutable.',
+    requires: Object.freeze(['reviews:read']),
+  }),
+  Object.freeze({
+    key: 'reviews:moderate',
+    module: 'reviews',
+    moduleLabel: 'Reviews & Ratings',
+    label: 'Moderate Reviews',
+    description: 'Approve, reject, or return customer and admin reviews to pending with moderation notes.',
+    requires: Object.freeze(['reviews:read']),
+  }),
+  Object.freeze({
+    key: 'reviews:delete',
+    module: 'reviews',
+    moduleLabel: 'Reviews & Ratings',
+    label: 'Delete Reviews',
+    description: 'Soft-delete reviews from moderation queues and clean up uploaded review images.',
+    requires: Object.freeze(['reviews:read']),
+  }),
 ]);
 
 export const ALL_PERMISSION_KEYS = Object.freeze(PERMISSION_CATALOG.map((item) => item.key));
