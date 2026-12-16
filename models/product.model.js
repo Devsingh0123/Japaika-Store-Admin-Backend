@@ -58,33 +58,10 @@ export default function defineProductModel(sequelize) {
         defaultValue: null,
         field: 'short_description',
       },
-      description: {
-        type: DataTypes.TEXT,
-        allowNull: true,
-        defaultValue: null,
-      },
-      traditionalSignificance: {
-        type: DataTypes.TEXT,
-        allowNull: true,
-        defaultValue: null,
-        field: 'traditional_significance',
-      },
-      wearingInstructions: {
-        type: DataTypes.TEXT,
-        allowNull: true,
-        defaultValue: null,
-        field: 'wearing_instructions',
-      },
-      careInstructions: {
-        type: DataTypes.TEXT,
-        allowNull: true,
-        defaultValue: null,
-        field: 'care_instructions',
-      },
-      specifications: {
+      sections: {
         type: DataTypes.JSON,
-        allowNull: true,
-        defaultValue: null,
+        allowNull: false,
+        defaultValue: () => [],
       },
       variantOptions: {
         type: DataTypes.JSON,

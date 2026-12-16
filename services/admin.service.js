@@ -15,10 +15,8 @@ import {
   isValidPermissionKey,
 } from '../config/permissions.js';
 import { hashPassword, normalizeEmail, sanitizeAdmin } from './auth.service.js';
+import { UUID_REGEX, escapeLikeTerm } from '../utils/common.js';
 import { AppError } from '../utils/http.js';
-
-export const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const ADMIN_SORT_FIELDS = Object.freeze({
   createdAt: 'created_at',
@@ -44,10 +42,6 @@ function logAdminAudit(action, actor, targetAdminId, details = {}) {
       timestamp: new Date().toISOString(),
     })
   );
-}
-
-function escapeLikeTerm(term) {
-  return String(term).replace(/[\\%_]/g, '\\$&');
 }
 
 export function normalizePermissionList(rawPermissions) {

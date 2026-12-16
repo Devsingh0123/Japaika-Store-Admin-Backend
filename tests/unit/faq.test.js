@@ -8,7 +8,7 @@ import {
   ALL_FAQ_STATUSES,
   ADMIN_ROLES,
 } from '../../models/index.js';
-import { sanitizeRichTextHtml } from '../../services/legalPage.service.js';
+import { sanitizeRichTextHtml } from '../../utils/html.js';
 import {
   MAX_FAQ_ANSWER_LENGTH,
   assertValidFaqId,

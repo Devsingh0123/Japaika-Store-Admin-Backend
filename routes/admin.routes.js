@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ADMIN_ROLES, ALL_ADMIN_ROLES, ALL_ADMIN_STATUSES } from '../models/index.js';
 import requireAdminAuth, { requireSuperAdmin } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
-import { UUID_REGEX } from '../services/admin.service.js';
+import { UUID_REGEX } from '../utils/common.js';
 import { AppError } from '../utils/http.js';
 import * as adminController from '../controllers/admin.controller.js';
 

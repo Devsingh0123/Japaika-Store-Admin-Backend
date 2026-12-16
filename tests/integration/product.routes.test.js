@@ -212,15 +212,23 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
         name: `Natural Pearl (Moti) ${suffix}`,
         productType: 'simple',
         status: 'draft',
+        shortDescription: 'South Sea natural pearl gemstone',
+        sections: [
+          {
+            heading: 'Overview',
+            content: '<p>Sourced sustainably with <strong>natural lustre</strong>.</p>',
+          },
+          {
+            id: 'custom-wearing-id',
+            heading: 'Wearing Instructions',
+            content: '<ul><li>Wear on Monday morning</li></ul>',
+          },
+        ],
         taxes: {
           IN: { label: 'GST', rate: 3 },
           US: { label: 'Tax', rate: 0 },
         },
         hsnCode: '7101',
-        specifications: [
-          { key: 'Origin', value: 'South Sea' },
-          { key: 'Weight', value: '6.5 Ratti' },
-        ],
         variants: {
           prices: {},
           stockQuantity: 4,
@@ -234,6 +242,20 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
 
     assert.equal(draftProduct.status, 'draft');
     assert.equal(draftProduct.productType, 'simple');
+    assert.equal(draftProduct.shortDescription, 'South Sea natural pearl gemstone');
+    assert.equal(draftProduct.sections.length, 2);
+    assert.ok(draftProduct.sections[0].id);
+    assert.equal(draftProduct.sections[0].heading, 'Overview');
+    assert.equal(
+      draftProduct.sections[0].content,
+      '<p>Sourced sustainably with <strong>natural lustre</strong>.</p>'
+    );
+    assert.equal(draftProduct.sections[1].id, 'custom-wearing-id');
+    assert.equal('description' in draftProduct, false);
+    assert.equal('traditionalSignificance' in draftProduct, false);
+    assert.equal('wearingInstructions' in draftProduct, false);
+    assert.equal('careInstructions' in draftProduct, false);
+    assert.equal('specifications' in draftProduct, false);
     assert.equal(draftProduct.variants.length, 1);
     assert.equal(draftProduct.variants[0].isDefault, true);
     assert.deepEqual(draftProduct.variants[0].prices, {});
@@ -646,5 +668,66 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
         },
       });
     assert.equal(badTaxRateRes.status, 400);
+
+    // Dynamic sections lifecycle: omit keeps [], add 12 sections (proving no cap), reorder with stable IDs, reject XSS, and clear via []
+    assert.deepEqual(product.sections, []);
+
+    const twelveSections = Array.from({ length: 12 }, (_, idx) => ({
+      heading: `Detail Section ${idx + 1}`,
+      content: `<p class="MsoNormal">Paragraph for <strong>section ${idx + 1}</strong>.</p>`,
+    }));
+    const addSectionsRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({ sections: twelveSections });
+    assert.equal(addSectionsRes.status, 200);
+    const savedSections = addSectionsRes.body.data.product.sections;
+    assert.equal(savedSections.length, 12);
+    assert.ok(savedSections.every((s) => typeof s.id === 'string' && s.id.length > 0));
+    assert.equal(savedSections[0].content, '<p>Paragraph for <strong>section 1</strong>.</p>');
+
+    // Omitting sections on PATCH preserves existing 12 sections unchanged
+    const omitSectionsRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({ shortDescription: 'Updated short summary' });
+    assert.equal(omitSectionsRes.status, 200);
+    assert.equal(omitSectionsRes.body.data.product.sections.length, 12);
+    assert.equal(omitSectionsRes.body.data.product.shortDescription, 'Updated short summary');
+
+    // Reordering & editing keeps stable section IDs
+    const reorderedSubset = [savedSections[11], savedSections[0]].map((s, idx) => ({
+      id: s.id,
+      heading: idx === 0 ? 'Edited Last First' : s.heading,
+      content: s.content,
+    }));
+    const reorderRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({ sections: reorderedSubset });
+    assert.equal(reorderRes.status, 200);
+    assert.deepEqual(
+      reorderRes.body.data.product.sections.map((s) => s.id),
+      [savedSections[11].id, savedSections[0].id]
+    );
+    assert.equal(reorderRes.body.data.product.sections[0].heading, 'Edited Last First');
+
+    // Rejects XSS script injection inside section content
+    const xssSectionRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({
+        sections: [{ heading: 'Bad', content: '<p>Hi</p><script>alert(1)</script>' }],
+      });
+    assert.equal(xssSectionRes.status, 400);
+    assert.equal(xssSectionRes.body.error.code, 'VALIDATION_ERROR');
+
+    // Clears all sections cleanly via []
+    const clearSectionsRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', catalogCookie)
+      .send({ sections: [] });
+    assert.equal(clearSectionsRes.status, 200);
+    assert.deepEqual(clearSectionsRes.body.data.product.sections, []);
   });
 });

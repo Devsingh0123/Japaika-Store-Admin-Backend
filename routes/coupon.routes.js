@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ALL_COUPON_VISIBILITIES } from '../models/index.js';
 import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
-import { UUID_REGEX } from '../services/order.service.js';
+import { UUID_REGEX } from '../utils/common.js';
 import { AppError } from '../utils/http.js';
 import * as couponController from '../controllers/coupon.controller.js';
 

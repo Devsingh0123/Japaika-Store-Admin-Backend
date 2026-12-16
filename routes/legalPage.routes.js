@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ALL_LEGAL_PAGE_STATUSES } from '../models/index.js';
 import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { validateBody, validateQuery } from '../middlewares/validate.middleware.js';
-import { UUID_REGEX } from '../services/order.service.js';
+import { UUID_REGEX } from '../utils/common.js';
 import {
   MAX_LEGAL_CONTENT_LENGTH,
   assertValidLegalPageId,

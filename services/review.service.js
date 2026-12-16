@@ -10,8 +10,14 @@ import {
   REVIEW_STATUSES,
   ADMIN_ROLES,
 } from '../models/index.js';
-import { UUID_REGEX, escapeLikeTerm } from './order.service.js';
 import { sanitizeAdminAttribution, ADMIN_ATTRIBUTION_INCLUDE } from './legalPage.service.js';
+import {
+  UUID_REGEX,
+  escapeLikeTerm,
+  parseJsonField,
+  toPlainRecord,
+  toIsoOrNull,
+} from '../utils/common.js';
 import {
   CLOUDINARY_FOLDERS,
   uploadImageBuffer,
@@ -81,28 +87,6 @@ function logReviewAudit(action, admin, reviewId, details = {}) {
   );
 }
 
-function toPlainRecord(instance) {
-  return typeof instance?.get === 'function' ? instance.get({ plain: true }) : instance;
-}
-
-function toIsoOrNull(value) {
-  if (!value) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
-}
-
-function parseJsonSafe(value, fallback = null) {
-  if (value === null || value === undefined) return fallback;
-  if (typeof value === 'string') {
-    try {
-      return JSON.parse(value);
-    } catch {
-      return fallback;
-    }
-  }
-  return value;
-}
-
 export function assertValidReviewId(id, label = 'Review ID') {
   const raw = typeof id === 'string' ? id.trim() : '';
   if (!UUID_REGEX.test(raw)) {
@@ -148,7 +132,7 @@ export function buildRatingSummaryFromRows(rows = []) {
 }
 
 export function serializeReviewImages(rawImages) {
-  const parsed = parseJsonSafe(rawImages, null);
+  const parsed = parseJsonField(rawImages, null);
   if (!Array.isArray(parsed) || parsed.length === 0) return [];
 
   const result = [];

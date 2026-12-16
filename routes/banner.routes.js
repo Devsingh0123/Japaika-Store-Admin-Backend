@@ -4,7 +4,7 @@ import { ALL_BANNER_PLACEMENTS } from '../models/index.js';
 import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { uploadBannerImages } from '../middlewares/upload.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
-import { UUID_REGEX } from '../services/order.service.js';
+import { UUID_REGEX } from '../utils/common.js';
 import { AppError } from '../utils/http.js';
 import * as bannerController from '../controllers/banner.controller.js';
 

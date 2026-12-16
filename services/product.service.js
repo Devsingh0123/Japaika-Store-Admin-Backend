@@ -20,9 +20,19 @@ import {
   ALLOWED_IMAGE_MIME_TYPES,
 } from '../middlewares/upload.middleware.js';
 import { getRatingSummary, getRatingSummariesForProducts } from './review.service.js';
+import {
+  escapeLikeTerm,
+  parseJsonField,
+  toPlainRecord,
+  toIsoOrNull,
+} from '../utils/common.js';
+import { sanitizeRichTextHtml, extractPlainTextFromHtml } from '../utils/html.js';
 import { AppError } from '../utils/http.js';
 
 export const PRODUCT_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const MAX_PRODUCT_SECTION_ID_LENGTH = 64;
+export const MAX_PRODUCT_SECTION_HEADING_LENGTH = 120;
+export const MAX_PRODUCT_SECTION_CONTENT_LENGTH = 50000;
 
 export function slugifyProduct(input) {
   return String(input || '')
@@ -116,16 +126,139 @@ export function buildOptionSignature(productType, optionValues) {
   return signature;
 }
 
-function parseJsonField(value, fallback) {
-  if (value === null || value === undefined) return fallback;
-  if (typeof value === 'string') {
-    try {
-      return JSON.parse(value);
-    } catch {
-      return fallback;
+export function sanitizeProductSections(rawSections) {
+  const parsed = parseJsonField(rawSections, []);
+  if (!Array.isArray(parsed) || parsed.length === 0) return [];
+
+  const result = [];
+  const seenIds = new Set();
+
+  for (let index = 0; index < parsed.length; index += 1) {
+    const entry = parsed[index];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+
+    const heading = typeof entry.heading === 'string' ? entry.heading.trim() : '';
+    const content = typeof entry.content === 'string' ? entry.content.trim() : '';
+    if (!heading || !content) continue;
+
+    const rawId = typeof entry.id === 'string' ? entry.id.trim() : '';
+    let id = rawId || `section-${index + 1}`;
+    if (seenIds.has(id)) {
+      id = `${id}-${index + 1}`;
     }
+    seenIds.add(id);
+
+    result.push({ id, heading, content });
   }
-  return value;
+
+  return result;
+}
+
+export function normalizeAndValidateProductSections(rawSections) {
+  if (rawSections === undefined) return undefined;
+  if (rawSections === null) return [];
+
+  const parsed = typeof rawSections === 'string' ? parseJsonField(rawSections, null) : rawSections;
+  if (!Array.isArray(parsed)) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'sections must be an array of section objects.', [
+      { field: 'sections', message: 'Expected an ordered array of sections.' },
+    ]);
+  }
+
+  const normalized = [];
+  const seenIds = new Set();
+
+  for (let index = 0; index < parsed.length; index += 1) {
+    const entry = parsed[index];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `Product section at index ${index} must be an object.`,
+        [{ field: `sections.${index}`, message: 'Invalid section entry.' }]
+      );
+    }
+
+    const heading = typeof entry.heading === 'string' ? entry.heading.trim() : '';
+    if (!heading || heading.length > MAX_PRODUCT_SECTION_HEADING_LENGTH) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `Section heading is required and must not exceed ${MAX_PRODUCT_SECTION_HEADING_LENGTH} characters.`,
+        [
+          {
+            field: `sections.${index}.heading`,
+            message: `Heading must be between 1 and ${MAX_PRODUCT_SECTION_HEADING_LENGTH} characters.`,
+          },
+        ]
+      );
+    }
+
+    const sanitizedContent = sanitizeRichTextHtml(entry.content ?? '', {
+      maxLength: MAX_PRODUCT_SECTION_CONTENT_LENGTH,
+      field: `sections.${index}.content`,
+      label: 'Section content',
+    });
+
+    if (!extractPlainTextFromHtml(sanitizedContent)) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Section content must contain readable text.',
+        [{ field: `sections.${index}.content`, message: 'Section content cannot be empty.' }]
+      );
+    }
+
+    let id;
+    if (entry.id !== undefined && entry.id !== null) {
+      if (typeof entry.id !== 'string') {
+        throw new AppError(400, 'VALIDATION_ERROR', 'Section id must be a string.', [
+          { field: `sections.${index}.id`, message: 'Invalid section id type.' },
+        ]);
+      }
+      const trimmedId = entry.id.trim();
+      if (trimmedId.length > MAX_PRODUCT_SECTION_ID_LENGTH) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          `Section id must not exceed ${MAX_PRODUCT_SECTION_ID_LENGTH} characters.`,
+          [
+            {
+              field: `sections.${index}.id`,
+              message: `Section id must not exceed ${MAX_PRODUCT_SECTION_ID_LENGTH} characters.`,
+            },
+          ]
+        );
+      }
+      if (trimmedId) {
+        if (seenIds.has(trimmedId)) {
+          throw new AppError(
+            400,
+            'VALIDATION_ERROR',
+            `Duplicate section id "${trimmedId}" is not allowed.`,
+            [{ field: `sections.${index}.id`, message: `Duplicate section id "${trimmedId}".` }]
+          );
+        }
+        id = trimmedId;
+      }
+    }
+
+    if (!id) {
+      id = crypto.randomUUID();
+      while (seenIds.has(id)) {
+        id = crypto.randomUUID();
+      }
+    }
+    seenIds.add(id);
+
+    normalized.push({
+      id,
+      heading,
+      content: sanitizedContent,
+    });
+  }
+
+  return normalized;
 }
 
 export function normalizeAndValidatePrices(rawPrices) {
@@ -460,7 +593,7 @@ export function sanitizeMediaItem(mediaInstance) {
     altText: plain.altText ?? plain.alt_text ?? null,
     isPrimary: Boolean(plain.isPrimary ?? plain.is_primary ?? false),
     sortOrder: Number(plain.sortOrder ?? plain.sort_order ?? 0),
-    createdAt: createdAt instanceof Date ? createdAt.toISOString() : createdAt,
+    createdAt: toIsoOrNull(createdAt),
   };
 }
 
@@ -479,10 +612,7 @@ export function sanitizeCertificate(plainProduct) {
 
 export function sanitizeProductDetail(productInstance) {
   if (!productInstance) return null;
-  const plain =
-    typeof productInstance.get === 'function'
-      ? productInstance.get({ plain: true })
-      : productInstance;
+  const plain = toPlainRecord(productInstance);
 
   const media = Array.isArray(plain.media)
     ? [...plain.media]
@@ -517,12 +647,7 @@ export function sanitizeProductDetail(productInstance) {
     productType: plain.productType ?? plain.product_type,
     status: plain.status,
     shortDescription: plain.shortDescription ?? plain.short_description ?? null,
-    description: plain.description ?? null,
-    traditionalSignificance:
-      plain.traditionalSignificance ?? plain.traditional_significance ?? null,
-    wearingInstructions: plain.wearingInstructions ?? plain.wearing_instructions ?? null,
-    careInstructions: plain.careInstructions ?? plain.care_instructions ?? null,
-    specifications: parseJsonField(plain.specifications, []),
+    sections: sanitizeProductSections(plain.sections),
     variantOptions: parseJsonField(plain.variantOptions ?? plain.variant_options, null),
     taxes: sanitizeProductTaxes(plain.taxes),
     hsnCode: plain.hsnCode ?? plain.hsn_code ?? null,
@@ -538,9 +663,9 @@ export function sanitizeProductDetail(productInstance) {
     isBestSeller: Boolean(plain.isBestSeller ?? plain.is_best_seller ?? false),
     seoTitle: plain.seoTitle ?? plain.seo_title ?? null,
     seoDescription: plain.seoDescription ?? plain.seo_description ?? null,
-    publishedAt: publishedAt instanceof Date ? publishedAt.toISOString() : publishedAt,
-    createdAt: createdAt instanceof Date ? createdAt.toISOString() : createdAt,
-    updatedAt: updatedAt instanceof Date ? updatedAt.toISOString() : updatedAt,
+    publishedAt: toIsoOrNull(publishedAt),
+    createdAt: toIsoOrNull(createdAt),
+    updatedAt: toIsoOrNull(updatedAt),
     media,
     variants,
   };
@@ -908,7 +1033,7 @@ export async function listProducts({
 
   const trimmedSearch = String(search || '').trim();
   if (trimmedSearch) {
-    const pattern = `%${trimmedSearch}%`;
+    const pattern = `%${escapeLikeTerm(trimmedSearch)}%`;
     const matchingVariants = await ProductVariant.findAll({
       where: { sku: { [Op.like]: pattern } },
       attributes: ['productId'],
@@ -1025,6 +1150,7 @@ export async function createProduct(payload, files = {}) {
   const status = payload.status || PRODUCT_STATUSES.DRAFT;
   const slug = resolveAndValidateProductSlug(payload.slug, payload.name);
   const taxes = normalizeAndValidateTaxes(payload.taxes);
+  const sections = normalizeAndValidateProductSections(payload.sections) ?? [];
 
   await ensureProductSlugAvailable(slug);
   await validateCategoryAssignment(
@@ -1101,11 +1227,7 @@ export async function createProduct(payload, files = {}) {
           productType,
           status,
           shortDescription: payload.shortDescription ?? null,
-          description: payload.description ?? null,
-          traditionalSignificance: payload.traditionalSignificance ?? null,
-          wearingInstructions: payload.wearingInstructions ?? null,
-          careInstructions: payload.careInstructions ?? null,
-          specifications: payload.specifications ?? null,
+          sections,
           variantOptions,
           taxes,
           hsnCode: payload.hsnCode ?? null,
@@ -1236,6 +1358,10 @@ export async function updateProduct(id, payload) {
     payload.taxes !== undefined
       ? normalizeAndValidateTaxes(payload.taxes, product.taxes)
       : sanitizeProductTaxes(product.taxes);
+  const nextSections =
+    payload.sections !== undefined
+      ? normalizeAndValidateProductSections(payload.sections)
+      : undefined;
 
   const nextVariantOptions =
     nextProductType === PRODUCT_TYPES.SIMPLE
@@ -1293,13 +1419,12 @@ export async function updateProduct(id, payload) {
       variantOptions: nextVariantOptions,
     };
 
+    if (nextSections !== undefined) {
+      productUpdates.sections = nextSections;
+    }
+
     const optionalFields = [
       'shortDescription',
-      'description',
-      'traditionalSignificance',
-      'wearingInstructions',
-      'careInstructions',
-      'specifications',
       'hsnCode',
       'certificateLabel',
       'weightGrams',

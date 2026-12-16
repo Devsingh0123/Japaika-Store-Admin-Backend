@@ -21,6 +21,8 @@ import {
   sanitizeVariant,
   sanitizeProductTaxes,
   normalizeAndValidateTaxes,
+  sanitizeProductSections,
+  normalizeAndValidateProductSections,
   sanitizeMediaItem,
   sanitizeProductDetail,
   sanitizeProductListItem,
@@ -47,11 +49,7 @@ describe('Product, ProductVariant & ProductMedia models alignment with DATABASE_
         'product_type',
         'status',
         'short_description',
-        'description',
-        'traditional_significance',
-        'wearing_instructions',
-        'care_instructions',
-        'specifications',
+        'sections',
         'variant_options',
         'taxes',
         'hsn_code',
@@ -356,5 +354,78 @@ describe('Product slug, SKU, option signature, regional pricing, country taxes &
     });
     assert.equal(serializedDefaultDetail.isBestSeller, false);
     assert.equal('gstRate' in serializedDefaultDetail, false);
+    assert.deepEqual(serializedDefaultDetail.sections, []);
+    assert.equal('description' in serializedDefaultDetail, false);
+    assert.equal('traditionalSignificance' in serializedDefaultDetail, false);
+    assert.equal('wearingInstructions' in serializedDefaultDetail, false);
+    assert.equal('careInstructions' in serializedDefaultDetail, false);
+    assert.equal('specifications' in serializedDefaultDetail, false);
+  });
+
+  it('validates, sanitizes, assigns stable IDs, and preserves ordering for unlimited dynamic product sections', () => {
+    assert.equal(normalizeAndValidateProductSections(undefined), undefined);
+    assert.deepEqual(normalizeAndValidateProductSections(null), []);
+    assert.deepEqual(normalizeAndValidateProductSections([]), []);
+
+    // Supports more than 10 sections cleanly (no fixed limit) and auto-assigns UUIDs when omitted
+    const manySectionsInput = Array.from({ length: 12 }, (_, idx) => ({
+      ...(idx === 0 ? { id: 'sec-overview' } : {}),
+      heading: `  Section Heading ${idx + 1}  `,
+      content: `<p class="MsoNormal">Details for <strong>item ${idx + 1}</strong>.</p>`,
+    }));
+    const normalizedMany = normalizeAndValidateProductSections(manySectionsInput);
+    assert.equal(normalizedMany.length, 12);
+    assert.equal(normalizedMany[0].id, 'sec-overview');
+    assert.equal(normalizedMany[0].heading, 'Section Heading 1');
+    assert.equal(normalizedMany[0].content, '<p>Details for <strong>item 1</strong>.</p>');
+    assert.ok(normalizedMany[11].id.length >= 32);
+    assert.equal(normalizedMany[11].heading, 'Section Heading 12');
+
+    // Rejects duplicate explicit IDs, missing headings, empty readable content, and unsafe HTML
+    assert.throws(
+      () =>
+        normalizeAndValidateProductSections([
+          { id: 'dup-id', heading: 'First', content: '<p>Valid text</p>' },
+          { id: 'dup-id', heading: 'Second', content: '<p>More text</p>' },
+        ]),
+      { code: 'VALIDATION_ERROR' }
+    );
+    assert.throws(
+      () => normalizeAndValidateProductSections([{ heading: '   ', content: '<p>Valid</p>' }]),
+      { code: 'VALIDATION_ERROR' }
+    );
+    assert.throws(
+      () => normalizeAndValidateProductSections([{ heading: 'Care', content: '<p><br></p>' }]),
+      { code: 'VALIDATION_ERROR' }
+    );
+    assert.throws(
+      () =>
+        normalizeAndValidateProductSections([
+          { heading: 'Unsafe', content: '<p>Hello</p><script>alert(1)</script>' },
+        ]),
+      { code: 'VALIDATION_ERROR' }
+    );
+
+    const sanitizedDetail = sanitizeProductDetail({
+      id: '55555555-5555-4555-8555-555555555555',
+      name: 'Emerald Pendant',
+      slug: 'emerald-pendant',
+      product_type: 'simple',
+      status: 'active',
+      short_description: 'Colombian natural emerald pendant',
+      sections: JSON.stringify([
+        { id: 'sec-2', heading: 'Care', content: '<p>Wipe gently.</p>' },
+        { id: 'sec-1', heading: 'Overview', content: '<p>Handcrafted gold.</p>' },
+      ]),
+      specifications: [{ key: 'Origin', value: 'Should not leak' }],
+      variants: [],
+      media: [],
+    });
+    assert.deepEqual(
+      sanitizedDetail.sections.map((s) => s.id),
+      ['sec-2', 'sec-1']
+    );
+    assert.equal('specifications' in sanitizedDetail, false);
+    assert.deepEqual(sanitizeProductSections('invalid-json'), []);
   });
 });

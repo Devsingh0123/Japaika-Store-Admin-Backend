@@ -9,11 +9,13 @@ import {
   ADMIN_ROLES,
 } from '../../models/index.js';
 import {
-  assertValidLegalPageId,
-  canPublishLegalPages,
   validateSafeHref,
   sanitizeRichTextHtml,
   extractPlainTextFromHtml,
+} from '../../utils/html.js';
+import {
+  assertValidLegalPageId,
+  canPublishLegalPages,
   resolveAndValidateLegalSlug,
   assertPublishReady,
   sanitizeLegalPageListItem,

@@ -5,7 +5,7 @@ import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middle
 import { uploadReviewImages, MAX_REVIEW_IMAGES } from '../middlewares/upload.middleware.js';
 import { AppError } from '../utils/http.js';
 import { validateBody, validateQuery } from '../middlewares/validate.middleware.js';
-import { UUID_REGEX } from '../services/order.service.js';
+import { UUID_REGEX } from '../utils/common.js';
 import {
   MAX_MODERATION_NOTE_LENGTH,
   MAX_REVIEW_COMMENT_LENGTH,

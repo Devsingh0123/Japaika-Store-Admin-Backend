@@ -12,7 +12,12 @@ import {
   uploadProductCertificate,
 } from '../middlewares/upload.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
-import { UUID_REGEX } from '../services/order.service.js';
+import {
+  MAX_PRODUCT_SECTION_ID_LENGTH,
+  MAX_PRODUCT_SECTION_HEADING_LENGTH,
+  MAX_PRODUCT_SECTION_CONTENT_LENGTH,
+} from '../services/product.service.js';
+import { UUID_REGEX } from '../utils/common.js';
 import { AppError } from '../utils/http.js';
 import * as productController from '../controllers/product.controller.js';
 
@@ -81,11 +86,6 @@ const nullablePositiveIntField = (label) =>
       { message: `${label} must be a non-negative integer.` }
     );
 
-const specificationItemSchema = z.object({
-  key: z.string().trim().min(1, 'Specification key is required.').max(80),
-  value: z.string().trim().min(1, 'Specification value is required.').max(255),
-});
-
 const variantOptionItemSchema = z.object({
   name: z.string().trim().min(1, 'Option name is required.').max(60),
   values: z
@@ -132,6 +132,47 @@ const hsnCodeField = z
   })
   .refine((val) => val === undefined || val === null || /^\d{4,8}$/.test(val), {
     message: 'HSN code must be a 4 to 8 digit number.',
+  });
+
+const productSectionItemSchema = z
+  .object({
+    id: z
+      .union([z.string(), z.null()])
+      .optional()
+      .transform((val) => {
+        if (val === undefined || val === null) return undefined;
+        const trimmed = val.trim();
+        return trimmed === '' ? undefined : trimmed;
+      })
+      .refine((val) => val === undefined || val.length <= MAX_PRODUCT_SECTION_ID_LENGTH, {
+        message: `Section id must not exceed ${MAX_PRODUCT_SECTION_ID_LENGTH} characters.`,
+      }),
+    heading: z
+      .string({ error: 'Section heading is required.' })
+      .trim()
+      .min(1, 'Section heading is required.')
+      .max(
+        MAX_PRODUCT_SECTION_HEADING_LENGTH,
+        `Section heading must not exceed ${MAX_PRODUCT_SECTION_HEADING_LENGTH} characters.`
+      ),
+    content: z
+      .string({ error: 'Section content is required.' })
+      .trim()
+      .min(1, 'Section content is required.')
+      .max(
+        MAX_PRODUCT_SECTION_CONTENT_LENGTH,
+        `Section content must not exceed ${MAX_PRODUCT_SECTION_CONTENT_LENGTH} characters.`
+      ),
+  })
+  .strict();
+
+const sectionsField = z
+  .union([z.array(productSectionItemSchema), z.null()])
+  .optional()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return [];
+    return val;
   });
 
 const taxEntrySchema = z
@@ -185,13 +226,7 @@ export const createProductSchema = z.object({
   status: z.enum(['draft', 'active']).default('draft'),
   categoryId: nullableUuidField('categoryId'),
   shortDescription: nullableTextField(500, 'Short description'),
-  description: nullableTextField(20000, 'Description'),
-  traditionalSignificance: nullableTextField(10000, 'Traditional significance'),
-  wearingInstructions: nullableTextField(10000, 'Wearing instructions'),
-  careInstructions: nullableTextField(10000, 'Care instructions'),
-  specifications: z
-    .union([z.array(specificationItemSchema).max(50), z.null()])
-    .optional(),
+  sections: sectionsField,
   variantOptions: z
     .union([z.array(variantOptionItemSchema).max(5), z.null()])
     .optional(),
@@ -224,13 +259,7 @@ export const updateProductSchema = z.object({
   status: z.enum(ALL_PRODUCT_STATUSES).optional(),
   categoryId: nullableUuidField('categoryId'),
   shortDescription: nullableTextField(500, 'Short description'),
-  description: nullableTextField(20000, 'Description'),
-  traditionalSignificance: nullableTextField(10000, 'Traditional significance'),
-  wearingInstructions: nullableTextField(10000, 'Wearing instructions'),
-  careInstructions: nullableTextField(10000, 'Care instructions'),
-  specifications: z
-    .union([z.array(specificationItemSchema).max(50), z.null()])
-    .optional(),
+  sections: sectionsField,
   variantOptions: z
     .union([z.array(variantOptionItemSchema).max(5), z.null()])
     .optional(),

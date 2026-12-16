@@ -7,11 +7,13 @@ import {
   ALL_FAQ_STATUSES,
   ADMIN_ROLES,
 } from '../models/index.js';
-import { UUID_REGEX, escapeLikeTerm } from './order.service.js';
+import { UUID_REGEX, escapeLikeTerm, toPlainRecord, toIsoOrNull } from '../utils/common.js';
 import {
   sanitizeRichTextHtml,
   extractPlainTextFromHtml,
   buildExcerpt,
+} from '../utils/html.js';
+import {
   sanitizeAdminAttribution,
   ADMIN_ATTRIBUTION_INCLUDE,
 } from './legalPage.service.js';
@@ -108,8 +110,7 @@ export function assertFaqPublishReady({ question, answer }) {
 
 export function sanitizeFaqListItem(faqInstance) {
   if (!faqInstance) return null;
-  const plain =
-    typeof faqInstance.get === 'function' ? faqInstance.get({ plain: true }) : faqInstance;
+  const plain = toPlainRecord(faqInstance);
 
   const createdAt = plain.created_at ?? plain.createdAt ?? null;
   const updatedAt = plain.updated_at ?? plain.updatedAt ?? null;
@@ -124,19 +125,18 @@ export function sanitizeFaqListItem(faqInstance) {
     status: plain.status,
     isPublished: plain.status === FAQ_STATUSES.PUBLISHED,
     sortOrder: Number(plain.sortOrder ?? plain.sort_order ?? 0),
-    publishedAt: plain.publishedAt ? new Date(plain.publishedAt).toISOString() : null,
+    publishedAt: toIsoOrNull(plain.publishedAt),
     createdByAdmin: sanitizeAdminAttribution(plain.createdByAdmin),
     updatedByAdmin: sanitizeAdminAttribution(plain.updatedByAdmin),
-    createdAt: createdAt ? new Date(createdAt).toISOString() : null,
-    updatedAt: updatedAt ? new Date(updatedAt).toISOString() : null,
+    createdAt: toIsoOrNull(createdAt),
+    updatedAt: toIsoOrNull(updatedAt),
   };
 }
 
 export function sanitizeFaqDetail(faqInstance) {
   const base = sanitizeFaqListItem(faqInstance);
   if (!base) return null;
-  const plain =
-    typeof faqInstance.get === 'function' ? faqInstance.get({ plain: true }) : faqInstance;
+  const plain = toPlainRecord(faqInstance);
 
   return {
     ...base,

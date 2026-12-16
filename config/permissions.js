@@ -52,7 +52,7 @@ export const PERMISSION_CATALOG = Object.freeze([
     module: 'products',
     moduleLabel: 'Products & Media',
     label: 'Edit Products',
-    description: 'Update product metadata, variants, regional pricing, and specifications.',
+    description: 'Update product metadata, dynamic sections, variants, and regional pricing.',
     requires: Object.freeze(['products:read']),
   }),
   Object.freeze({

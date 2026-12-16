@@ -7,7 +7,8 @@ import {
 } from '../models/index.js';
 import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
-import { UUID_REGEX, resolveOrderLookup } from '../services/order.service.js';
+import { resolveOrderLookup } from '../services/order.service.js';
+import { UUID_REGEX } from '../utils/common.js';
 import { AppError } from '../utils/http.js';
 import * as orderController from '../controllers/order.controller.js';
 

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Op } from 'sequelize';
 import { sequelize, Category, Product } from '../models/index.js';
-import { escapeLikeTerm } from './order.service.js';
+import { escapeLikeTerm } from '../utils/common.js';
 import mediaService, { CLOUDINARY_FOLDERS } from './media.service.js';
 import { AppError } from '../utils/http.js';
 

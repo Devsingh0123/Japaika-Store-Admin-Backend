@@ -3,7 +3,7 @@ import { z } from 'zod';
 import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { uploadCategoryImages } from '../middlewares/upload.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
-import { UUID_REGEX } from '../services/order.service.js';
+import { UUID_REGEX } from '../utils/common.js';
 import { AppError } from '../utils/http.js';
 import * as categoryController from '../controllers/category.controller.js';
 

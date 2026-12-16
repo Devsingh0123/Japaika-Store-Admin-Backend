@@ -16,10 +16,9 @@ import { parseDecimalToMinorUnits, formatMinorUnits } from './coupon.service.js'
 import { normalizeSupportedCountry } from './shippingSetting.service.js';
 import razorpayService from './razorpay.service.js';
 import invoiceProxyService from './invoiceProxy.service.js';
+import { UUID_REGEX, parseJsonField, escapeLikeTerm } from '../utils/common.js';
 import { AppError } from '../utils/http.js';
 
-export const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const ORDER_NUMBER_REGEX = /^JPK-\d{8}-[A-Z0-9]{6}$/i;
 export const RAZORPAY_PAYMENT_ID_REGEX = /^pay_[A-Za-z0-9]+$/;
 export const RAZORPAY_REFUND_ID_REGEX = /^rfnd_[A-Za-z0-9]+$/;
@@ -83,28 +82,11 @@ function logOrderAudit(action, admin, orderId, orderNumber, details = {}) {
   );
 }
 
-export function parseJsonField(value, fallback = null) {
-  if (value === null || value === undefined) return fallback;
-  if (typeof value === 'object') return value;
-  if (typeof value === 'string') {
-    try {
-      return JSON.parse(value);
-    } catch {
-      return fallback;
-    }
-  }
-  return fallback;
-}
-
 export function decimalToMinorUnits(value) {
   if (value === null || value === undefined || value === '') return 0;
   const num = Number(value);
   if (!Number.isFinite(num) || num < 0) return 0;
   return Math.round(num * 100);
-}
-
-export function escapeLikeTerm(term) {
-  return String(term).replace(/[\\%_]/g, '\\$&');
 }
 
 export function resolveOrderLookup(idOrNumber) {
