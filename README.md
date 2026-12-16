@@ -73,9 +73,9 @@ npm test
 | `DELETE` | `/api/v1/admins/:id` | `super_admin` | Soft-archive admin account & revoke active sessions (last `super_admin` protected) |
 | `GET` | `/api/v1/categories` | `categories:read` | List categories with pagination, search, filters, or `?tree=true` |
 | `GET` | `/api/v1/categories/:id` | `categories:read` | Get single category with `parent` and `subcategories` |
-| `POST` | `/api/v1/categories` | `categories:create` | Create category or subcategory (JSON or `multipart/form-data` with `image`) |
-| `PATCH` | `/api/v1/categories/:id` | `categories:update` | Update category/subcategory or replace/remove Cloudinary image |
-| `DELETE` | `/api/v1/categories/:id` | `categories:delete` | Soft-delete category (if no subcategories/products) & delete Cloudinary image |
+| `POST` | `/api/v1/categories` | `categories:create` | Create category or subcategory (JSON or `multipart/form-data` with optional `mobileImage` & `desktopImage`) |
+| `PATCH` | `/api/v1/categories/:id` | `categories:update` | Update category/subcategory or independently replace/remove Cloudinary `mobileImage` / `desktopImage` (`removeMobileImage`, `removeDesktopImage`) |
+| `DELETE` | `/api/v1/categories/:id` | `categories:delete` | Soft-delete category (if no subcategories/products) & delete both Cloudinary `mobileImage` & `desktopImage` |
 | `GET` | `/api/v1/products` | `products:read` | Paginated product list with search, status, category, type, `isFeatured`, `isBestSeller`, `stockStatus`, & `country` (`IN` \| `US`) filters and `priceSummary` |
 | `GET` | `/api/v1/products/:id` | `products:read` | Full product detail with category, `taxes` (`IN`/`US`), variants (`prices` by country `IN`/`US`), unified `media` (images & videos), `isFeatured`, `isBestSeller`, certificate & shipping |
 | `POST` | `/api/v1/products` | `products:create` | Single-page product creation with regional `IN`/`US` pricing & `taxes` (Save Draft or Publish; JSON or `multipart/form-data` with `media` & `certificate`) |

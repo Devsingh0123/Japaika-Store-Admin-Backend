@@ -137,15 +137,6 @@ function imageOnlyFileFilter(_req, file, cb) {
   return cb(null, true);
 }
 
-const imageOnlyUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: MAX_IMAGE_SIZE_BYTES,
-    files: 1,
-  },
-  fileFilter: imageOnlyFileFilter,
-});
-
 const productMediaUpload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -184,15 +175,6 @@ const certificateUpload = multer({
     }
     return cb(null, true);
   },
-});
-
-const bannerImagesUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: MAX_IMAGE_SIZE_BYTES,
-    files: 2,
-  },
-  fileFilter: imageOnlyFileFilter,
 });
 
 const reviewImagesUpload = multer({
@@ -277,28 +259,55 @@ function validateProductMediaFileBuffer(file) {
   return null;
 }
 
-export function uploadSingleImage(fieldName = 'image') {
-  const singleMiddleware = imageOnlyUpload.single(fieldName);
+export function uploadImageFields(fieldNames = []) {
+  const fieldsUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: MAX_IMAGE_SIZE_BYTES,
+      files: Math.max(1, fieldNames.length),
+    },
+    fileFilter: imageOnlyFileFilter,
+  });
+
+  const fieldsMiddleware = fieldsUpload.fields(
+    fieldNames.map((name) => ({ name, maxCount: 1 }))
+  );
 
   return (req, res, next) => {
-    singleMiddleware(req, res, (err) => {
+    if (!req.is('multipart/form-data')) {
+      return next();
+    }
+
+    fieldsMiddleware(req, res, (err) => {
       if (err) {
         return next(formatMulterError(err, 'INVALID_IMAGE_FILE'));
       }
 
-      if (req.file && !hasValidImageSignature(req.file.buffer)) {
-        return next(
-          new AppError(
-            400,
-            'INVALID_IMAGE_FILE',
-            'Uploaded file content does not match a valid JPEG, PNG, WebP, or AVIF image.'
-          )
-        );
+      for (const fieldName of fieldNames) {
+        for (const file of req.files?.[fieldName] || []) {
+          if (!hasValidImageSignature(file.buffer)) {
+            return next(
+              new AppError(
+                400,
+                'INVALID_IMAGE_FILE',
+                'Uploaded file content does not match a valid JPEG, PNG, WebP, or AVIF image.'
+              )
+            );
+          }
+        }
       }
 
       return next();
     });
   };
+}
+
+export function uploadBannerImages() {
+  return uploadImageFields(['image', 'mobileImage']);
+}
+
+export function uploadCategoryImages() {
+  return uploadImageFields(['mobileImage', 'desktopImage']);
 }
 
 export function uploadProductMedia(fieldName = 'media', maxCount = MAX_PRODUCT_MEDIA) {
@@ -406,44 +415,6 @@ export function uploadProductCreateFiles() {
   };
 }
 
-export function uploadBannerImages() {
-  const fieldsMiddleware = bannerImagesUpload.fields([
-    { name: 'image', maxCount: 1 },
-    { name: 'mobileImage', maxCount: 1 },
-  ]);
-
-  return (req, res, next) => {
-    if (!req.is('multipart/form-data')) {
-      return next();
-    }
-
-    fieldsMiddleware(req, res, (err) => {
-      if (err) {
-        return next(formatMulterError(err, 'INVALID_IMAGE_FILE'));
-      }
-
-      const uploadedFiles = [
-        ...(req.files?.image || []),
-        ...(req.files?.mobileImage || []),
-      ];
-
-      for (const file of uploadedFiles) {
-        if (!hasValidImageSignature(file.buffer)) {
-          return next(
-            new AppError(
-              400,
-              'INVALID_IMAGE_FILE',
-              'Uploaded file content does not match a valid JPEG, PNG, WebP, or AVIF image.'
-            )
-          );
-        }
-      }
-
-      return next();
-    });
-  };
-}
-
 export function uploadReviewImages(fieldName = 'images', maxCount = MAX_REVIEW_IMAGES) {
   const arrayMiddleware = reviewImagesUpload.array(fieldName, maxCount);
 
@@ -482,5 +453,3 @@ export function uploadReviewImages(fieldName = 'images', maxCount = MAX_REVIEW_I
     });
   };
 }
-
-export default uploadSingleImage;

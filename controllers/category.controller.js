@@ -19,8 +19,15 @@ export async function getCategoryById(req, res) {
   });
 }
 
+function extractCategoryImageFiles(req) {
+  return {
+    mobileImage: req.files?.mobileImage?.[0] || null,
+    desktopImage: req.files?.desktopImage?.[0] || null,
+  };
+}
+
 export async function createCategory(req, res) {
-  const category = await categoryService.createCategory(req.body, req.file || null);
+  const category = await categoryService.createCategory(req.body, extractCategoryImageFiles(req));
 
   return sendSuccess(res, {
     statusCode: 201,
@@ -33,7 +40,7 @@ export async function updateCategory(req, res) {
   const category = await categoryService.updateCategory(
     req.params.id,
     req.body,
-    req.file || null
+    extractCategoryImageFiles(req)
   );
 
   return sendSuccess(res, {

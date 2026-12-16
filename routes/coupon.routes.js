@@ -3,11 +3,9 @@ import { z } from 'zod';
 import { ALL_COUPON_VISIBILITIES } from '../models/index.js';
 import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
+import { UUID_REGEX } from '../services/order.service.js';
 import { AppError } from '../utils/http.js';
 import * as couponController from '../controllers/coupon.controller.js';
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const nullableTextField = (maxLen, label) =>
   z

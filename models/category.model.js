@@ -30,17 +30,29 @@ export default function defineCategoryModel(sequelize) {
         allowNull: true,
         defaultValue: null,
       },
-      imageUrl: {
+      mobileImageUrl: {
         type: DataTypes.STRING(500),
         allowNull: true,
         defaultValue: null,
-        field: 'image_url',
+        field: 'mobile_image_url',
       },
-      imagePublicId: {
+      mobileImagePublicId: {
         type: DataTypes.STRING(255),
         allowNull: true,
         defaultValue: null,
-        field: 'image_public_id',
+        field: 'mobile_image_public_id',
+      },
+      desktopImageUrl: {
+        type: DataTypes.STRING(500),
+        allowNull: true,
+        defaultValue: null,
+        field: 'desktop_image_url',
+      },
+      desktopImagePublicId: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+        defaultValue: null,
+        field: 'desktop_image_public_id',
       },
       isActive: {
         type: DataTypes.BOOLEAN,

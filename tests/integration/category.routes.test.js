@@ -121,7 +121,7 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
     const cookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
     const uniqueSuffix = crypto.randomUUID().slice(0, 8);
 
-    // 1. Create top-level category with multipart image upload
+    // 1. Create top-level category with dual multipart image uploads (mobileImage + desktopImage)
     const createParentRes = await request(app)
       .post('/api/v1/categories')
       .set('Cookie', cookie)
@@ -131,7 +131,14 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
       .field('sortOrder', '1')
       .field('seoTitle', 'Buy Certified Natural Gemstones')
       .field('seoDescription', 'Lab-certified Pukhraj, Neelam, and Emerald stones')
-      .attach('image', VALID_PNG_BUFFER, { filename: 'gemstones.png', contentType: 'image/png' });
+      .attach('mobileImage', VALID_PNG_BUFFER, {
+        filename: 'gemstones-mobile.png',
+        contentType: 'image/png',
+      })
+      .attach('desktopImage', VALID_PNG_BUFFER, {
+        filename: 'gemstones-desktop.png',
+        contentType: 'image/png',
+      });
 
     assert.equal(createParentRes.status, 201);
     const parentCat = createParentRes.body.data.category;
@@ -143,8 +150,13 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
     assert.equal(parentCat.isActive, true);
     assert.equal(parentCat.sortOrder, 1);
     assert.equal(parentCat.seoTitle, 'Buy Certified Natural Gemstones');
-    assert.ok(parentCat.imagePublicId.startsWith('japaika-ecom/categories/'));
-    assert.equal(uploadedPublicIds.length, 1);
+    assert.ok(parentCat.mobileImagePublicId.startsWith('japaika-ecom/categories/'));
+    assert.ok(parentCat.desktopImagePublicId.startsWith('japaika-ecom/categories/'));
+    assert.ok(parentCat.mobileImageUrl.startsWith('https://res.cloudinary.com/'));
+    assert.ok(parentCat.desktopImageUrl.startsWith('https://res.cloudinary.com/'));
+    assert.equal('imageUrl' in parentCat, false);
+    assert.equal('imagePublicId' in parentCat, false);
+    assert.equal(uploadedPublicIds.length, 2);
 
     // 2. Duplicate slug rejected with 409
     const dupSlugRes = await request(app)
@@ -154,19 +166,45 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
     assert.equal(dupSlugRes.status, 409);
     assert.equal(dupSlugRes.body.error.code, 'CATEGORY_SLUG_EXISTS');
 
-    // 3. Create subcategory under parent category
+    // 3. Create subcategory under parent category with independent mobile & desktop images
     const createSubRes = await request(app)
       .post('/api/v1/categories')
       .set('Cookie', cookie)
-      .send({
-        name: `Yellow Sapphire ${uniqueSuffix}`,
-        parentId: parentCat.id,
-        sortOrder: 2,
+      .field('name', `Yellow Sapphire ${uniqueSuffix}`)
+      .field('parentId', parentCat.id)
+      .field('sortOrder', '2')
+      .attach('mobileImage', VALID_PNG_BUFFER, {
+        filename: 'pukhraj-mobile.png',
+        contentType: 'image/png',
+      })
+      .attach('desktopImage', VALID_PNG_BUFFER, {
+        filename: 'pukhraj-desktop.png',
+        contentType: 'image/png',
       });
     assert.equal(createSubRes.status, 201);
     const subCat = createSubRes.body.data.category;
     createdCategoryIds.add(subCat.id);
     assert.equal(subCat.parentId, parentCat.id);
+    assert.ok(subCat.mobileImagePublicId.startsWith('japaika-ecom/categories/'));
+    assert.ok(subCat.desktopImagePublicId.startsWith('japaika-ecom/categories/'));
+
+    // Replace only subcategory desktopImage and remove only subcategory mobileImage independently
+    const subUpdateRes = await request(app)
+      .patch(`/api/v1/categories/${subCat.id}`)
+      .set('Cookie', cookie)
+      .field('removeMobileImage', 'true')
+      .attach('desktopImage', VALID_PNG_BUFFER, {
+        filename: 'pukhraj-desktop-v2.png',
+        contentType: 'image/png',
+      });
+    assert.equal(subUpdateRes.status, 200);
+    const updatedSub = subUpdateRes.body.data.category;
+    assert.equal(updatedSub.mobileImageUrl, null);
+    assert.equal(updatedSub.mobileImagePublicId, null);
+    assert.notEqual(updatedSub.desktopImagePublicId, subCat.desktopImagePublicId);
+    assert.ok(deletedPublicIds.includes(subCat.mobileImagePublicId));
+    assert.ok(deletedPublicIds.includes(subCat.desktopImagePublicId));
+    subCat.desktopImagePublicId = updatedSub.desktopImagePublicId;
 
     // 4. Reject 3rd-level nesting (subcategory under subcategory)
     const thirdLevelRes = await request(app)
@@ -220,7 +258,9 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
       .delete(`/api/v1/categories/${parentCat.id}`)
       .set('Cookie', cookie);
     assert.equal(delParentRes.status, 200);
-    assert.ok(deletedPublicIds.includes(parentCat.imagePublicId));
+    assert.ok(deletedPublicIds.includes(subCat.desktopImagePublicId));
+    assert.ok(deletedPublicIds.includes(parentCat.mobileImagePublicId));
+    assert.ok(deletedPublicIds.includes(parentCat.desktopImagePublicId));
 
     // Soft-deleted category is no longer returned by GET /:id
     const afterDelRes = await request(app)
@@ -229,53 +269,72 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
     assert.equal(afterDelRes.status, 404);
   });
 
-  it('replaces old Cloudinary image on update and cleans up newly uploaded image if DB write fails', async () => {
+  it('independently replaces/removes mobileImage & desktopImage and cleans up uploaded assets on DB failure', async () => {
     const cookie = await createAndLoginAdmin(ADMIN_ROLES.SUPER_ADMIN);
     const uniqueSuffix = crypto.randomUUID().slice(0, 8);
 
-    // Create category with initial image
+    // Create category with initial mobileImage and desktopImage
     const createRes = await request(app)
       .post('/api/v1/categories')
       .set('Cookie', cookie)
       .field('name', `Rudraksha ${uniqueSuffix}`)
-      .attach('image', VALID_PNG_BUFFER, { filename: 'first.png', contentType: 'image/png' });
+      .attach('mobileImage', VALID_PNG_BUFFER, { filename: 'first-mobile.png', contentType: 'image/png' })
+      .attach('desktopImage', VALID_PNG_BUFFER, { filename: 'first-desktop.png', contentType: 'image/png' });
 
     assert.equal(createRes.status, 201);
     const cat = createRes.body.data.category;
     createdCategoryIds.add(cat.id);
-    const firstPublicId = cat.imagePublicId;
+    const firstMobilePublicId = cat.mobileImagePublicId;
+    const firstDesktopPublicId = cat.desktopImagePublicId;
 
-    // 1. Replace image via PATCH -> old image deleted from Cloudinary
-    const updateRes = await request(app)
+    // 1. Replace ONLY mobileImage via PATCH -> old mobileImage deleted, desktopImage preserved
+    const updateMobileRes = await request(app)
       .patch(`/api/v1/categories/${cat.id}`)
       .set('Cookie', cookie)
       .field('name', `Nepali Rudraksha ${uniqueSuffix}`)
-      .attach('image', VALID_PNG_BUFFER, { filename: 'second.png', contentType: 'image/png' });
+      .attach('mobileImage', VALID_PNG_BUFFER, { filename: 'second-mobile.png', contentType: 'image/png' });
 
-    assert.equal(updateRes.status, 200);
-    const secondPublicId = updateRes.body.data.category.imagePublicId;
-    assert.notEqual(secondPublicId, firstPublicId);
-    assert.ok(deletedPublicIds.includes(firstPublicId));
+    assert.equal(updateMobileRes.status, 200);
+    const secondMobilePublicId = updateMobileRes.body.data.category.mobileImagePublicId;
+    assert.notEqual(secondMobilePublicId, firstMobilePublicId);
+    assert.equal(updateMobileRes.body.data.category.desktopImagePublicId, firstDesktopPublicId);
+    assert.ok(deletedPublicIds.includes(firstMobilePublicId));
+    assert.equal(deletedPublicIds.includes(firstDesktopPublicId), false);
 
-    // 2. Simulate a DB failure after image upload during createCategory -> newly uploaded image is cleaned up
+    // 2. Remove ONLY desktopImage via PATCH -> desktopImage deleted, mobileImage preserved
+    const removeDesktopRes = await request(app)
+      .patch(`/api/v1/categories/${cat.id}`)
+      .set('Cookie', cookie)
+      .send({ removeDesktopImage: true });
+    assert.equal(removeDesktopRes.status, 200);
+    assert.equal(removeDesktopRes.body.data.category.desktopImageUrl, null);
+    assert.equal(removeDesktopRes.body.data.category.desktopImagePublicId, null);
+    assert.equal(removeDesktopRes.body.data.category.mobileImagePublicId, secondMobilePublicId);
+    assert.ok(deletedPublicIds.includes(firstDesktopPublicId));
+
+    // 3. Simulate a DB failure after uploading both images during createCategory -> both newly uploaded images are cleaned up
     const createFailStub = mock.method(Category, 'create', async () => {
       throw new Error('Simulated MySQL write failure');
     });
 
     try {
+      const uploadCountBeforeFail = uploadedPublicIds.length;
       const failRes = await request(app)
         .post('/api/v1/categories')
         .set('Cookie', cookie)
         .field('name', `Failed Category ${uniqueSuffix}`)
-        .attach('image', VALID_PNG_BUFFER, { filename: 'orphan.png', contentType: 'image/png' });
+        .attach('mobileImage', VALID_PNG_BUFFER, { filename: 'orphan-mobile.png', contentType: 'image/png' })
+        .attach('desktopImage', VALID_PNG_BUFFER, { filename: 'orphan-desktop.png', contentType: 'image/png' });
 
       assert.equal(failRes.status, 500);
-      const thirdUploadedId = uploadedPublicIds[2];
-      assert.ok(thirdUploadedId);
-      assert.ok(
-        deletedPublicIds.includes(thirdUploadedId),
-        'Orphaned Cloudinary upload must be deleted when DB write fails'
-      );
+      const orphanUploads = uploadedPublicIds.slice(uploadCountBeforeFail);
+      assert.equal(orphanUploads.length, 2);
+      for (const orphanId of orphanUploads) {
+        assert.ok(
+          deletedPublicIds.includes(orphanId),
+          `Orphaned Cloudinary upload (${orphanId}) must be deleted when DB write fails`
+        );
+      }
     } finally {
       createFailStub.mock.restore();
     }
@@ -305,16 +364,39 @@ describe('Category & Subcategory Management API integration tests (/api/v1/categ
     assert.equal(forbiddenCreate.status, 403);
     assert.equal(forbiddenCreate.body.error.code, 'FORBIDDEN');
 
-    // Permitted admin uploading spoofed non-image buffer with image/png contentType -> 400 INVALID_IMAGE_FILE
-    const badImageRes = await request(app)
+    // Permitted admin uploading spoofed non-image buffer on mobileImage or desktopImage -> 400 INVALID_IMAGE_FILE
+    const badMobileImageRes = await request(app)
       .post('/api/v1/categories')
       .set('Cookie', writerCookie)
-      .field('name', `Spoofed Image ${uniqueSuffix}`)
-      .attach('image', Buffer.from('not-a-valid-png-binary-payload'), {
+      .field('name', `Spoofed Mobile ${uniqueSuffix}`)
+      .attach('mobileImage', Buffer.from('not-a-valid-png-binary-payload'), {
         filename: 'fake.png',
         contentType: 'image/png',
       });
-    assert.equal(badImageRes.status, 400);
-    assert.equal(badImageRes.body.error.code, 'INVALID_IMAGE_FILE');
+    assert.equal(badMobileImageRes.status, 400);
+    assert.equal(badMobileImageRes.body.error.code, 'INVALID_IMAGE_FILE');
+
+    const badDesktopImageRes = await request(app)
+      .post('/api/v1/categories')
+      .set('Cookie', writerCookie)
+      .field('name', `Spoofed Desktop ${uniqueSuffix}`)
+      .attach('desktopImage', Buffer.from('not-a-valid-png-binary-payload'), {
+        filename: 'fake-desktop.png',
+        contentType: 'image/png',
+      });
+    assert.equal(badDesktopImageRes.status, 400);
+    assert.equal(badDesktopImageRes.body.error.code, 'INVALID_IMAGE_FILE');
+
+    // Legacy single-image field name "image" is rejected cleanly
+    const legacyFieldRes = await request(app)
+      .post('/api/v1/categories')
+      .set('Cookie', writerCookie)
+      .field('name', `Legacy Field ${uniqueSuffix}`)
+      .attach('image', VALID_PNG_BUFFER, {
+        filename: 'legacy.png',
+        contentType: 'image/png',
+      });
+    assert.equal(legacyFieldRes.status, 400);
+    assert.equal(legacyFieldRes.body.error.code, 'INVALID_IMAGE_FILE');
   });
 });

@@ -1,8 +1,31 @@
 import crypto from 'node:crypto';
 import { Op } from 'sequelize';
 import { sequelize, Category, Product } from '../models/index.js';
+import { escapeLikeTerm } from './order.service.js';
 import mediaService, { CLOUDINARY_FOLDERS } from './media.service.js';
 import { AppError } from '../utils/http.js';
+
+const CATEGORY_IMAGE_SLOTS = Object.freeze([
+  {
+    fileKey: 'mobileImage',
+    removeKey: 'removeMobileImage',
+    urlField: 'mobileImageUrl',
+    publicIdField: 'mobileImagePublicId',
+  },
+  {
+    fileKey: 'desktopImage',
+    removeKey: 'removeDesktopImage',
+    urlField: 'desktopImageUrl',
+    publicIdField: 'desktopImagePublicId',
+  },
+]);
+
+async function cleanupCloudinaryPublicIds(publicIds = []) {
+  const uniqueIds = [...new Set(publicIds.filter(Boolean))];
+  for (const publicId of uniqueIds) {
+    await mediaService.deleteImageByPublicId(publicId);
+  }
+}
 
 export const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -53,8 +76,10 @@ export function sanitizeCategory(categoryInstance) {
     name: plain.name,
     slug: plain.slug,
     description: plain.description ?? null,
-    imageUrl: plain.imageUrl ?? plain.image_url ?? null,
-    imagePublicId: plain.imagePublicId ?? plain.image_public_id ?? null,
+    mobileImageUrl: plain.mobileImageUrl ?? plain.mobile_image_url ?? null,
+    mobileImagePublicId: plain.mobileImagePublicId ?? plain.mobile_image_public_id ?? null,
+    desktopImageUrl: plain.desktopImageUrl ?? plain.desktop_image_url ?? null,
+    desktopImagePublicId: plain.desktopImagePublicId ?? plain.desktop_image_public_id ?? null,
     isActive: Boolean(plain.isActive ?? plain.is_active ?? true),
     sortOrder: Number(plain.sortOrder ?? plain.sort_order ?? 0),
     seoTitle: plain.seoTitle ?? plain.seo_title ?? null,
@@ -153,7 +178,7 @@ export async function listCategories({
 
   const trimmedSearch = String(search || '').trim();
   if (trimmedSearch) {
-    const pattern = `%${trimmedSearch}%`;
+    const pattern = `%${escapeLikeTerm(trimmedSearch)}%`;
     where[Op.or] = [
       { name: { [Op.like]: pattern } },
       { slug: { [Op.like]: pattern } },
@@ -261,27 +286,37 @@ export async function getCategoryById(id) {
   return sanitizeCategory(category);
 }
 
-export async function createCategory(payload, file = null) {
+export async function createCategory(payload, files = {}) {
   const slug = resolveAndValidateSlug(payload.slug, payload.name);
   await ensureSlugAvailable(slug);
   await validateParentHierarchy(payload.parentId ?? null);
 
-  let uploadedImage = null;
-  if (file?.buffer) {
-    uploadedImage = await mediaService.uploadImageBuffer(file.buffer, {
-      folder: CLOUDINARY_FOLDERS.CATEGORIES,
-    });
-  }
+  const imageFields = {};
+  const uploadedPublicIds = [];
 
   try {
+    for (const slot of CATEGORY_IMAGE_SLOTS) {
+      const file = files?.[slot.fileKey];
+      if (file?.buffer) {
+        const uploaded = await mediaService.uploadImageBuffer(file.buffer, {
+          folder: CLOUDINARY_FOLDERS.CATEGORIES,
+        });
+        imageFields[slot.urlField] = uploaded.imageUrl;
+        imageFields[slot.publicIdField] = uploaded.imagePublicId;
+        uploadedPublicIds.push(uploaded.imagePublicId);
+      } else {
+        imageFields[slot.urlField] = null;
+        imageFields[slot.publicIdField] = null;
+      }
+    }
+
     const created = await Category.create({
       id: crypto.randomUUID(),
       parentId: payload.parentId ?? null,
       name: payload.name.trim(),
       slug,
       description: payload.description ?? null,
-      imageUrl: uploadedImage?.imageUrl ?? null,
-      imagePublicId: uploadedImage?.imagePublicId ?? null,
+      ...imageFields,
       isActive: payload.isActive ?? true,
       sortOrder: payload.sortOrder ?? 0,
       seoTitle: payload.seoTitle ?? null,
@@ -290,9 +325,7 @@ export async function createCategory(payload, file = null) {
 
     return sanitizeCategory(created);
   } catch (err) {
-    if (uploadedImage?.imagePublicId) {
-      await mediaService.deleteImageByPublicId(uploadedImage.imagePublicId);
-    }
+    await cleanupCloudinaryPublicIds(uploadedPublicIds);
 
     if (err?.name === 'SequelizeUniqueConstraintError') {
       throw new AppError(
@@ -306,7 +339,7 @@ export async function createCategory(payload, file = null) {
   }
 }
 
-export async function updateCategory(id, payload, file = null) {
+export async function updateCategory(id, payload, files = {}) {
   const category = await Category.findByPk(id);
   if (!category) {
     throw new AppError(404, 'CATEGORY_NOT_FOUND', 'Category not found.');
@@ -351,26 +384,38 @@ export async function updateCategory(id, payload, file = null) {
     updates.seoDescription = payload.seoDescription;
   }
 
-  const oldImagePublicId = category.imagePublicId;
-  let newUploadedImage = null;
-
-  if (file?.buffer) {
-    newUploadedImage = await mediaService.uploadImageBuffer(file.buffer, {
-      folder: CLOUDINARY_FOLDERS.CATEGORIES,
-    });
-    updates.imageUrl = newUploadedImage.imageUrl;
-    updates.imagePublicId = newUploadedImage.imagePublicId;
-  } else if (payload.removeImage === true) {
-    updates.imageUrl = null;
-    updates.imagePublicId = null;
-  }
+  const newlyUploadedPublicIds = [];
+  const stalePublicIds = [];
 
   try {
+    for (const slot of CATEGORY_IMAGE_SLOTS) {
+      const file = files?.[slot.fileKey];
+      const previousPublicId = category[slot.publicIdField];
+
+      if (file?.buffer) {
+        const uploaded = await mediaService.uploadImageBuffer(file.buffer, {
+          folder: CLOUDINARY_FOLDERS.CATEGORIES,
+        });
+        updates[slot.urlField] = uploaded.imageUrl;
+        updates[slot.publicIdField] = uploaded.imagePublicId;
+        newlyUploadedPublicIds.push(uploaded.imagePublicId);
+
+        if (previousPublicId && previousPublicId !== uploaded.imagePublicId) {
+          stalePublicIds.push(previousPublicId);
+        }
+      } else if (payload?.[slot.removeKey] === true) {
+        updates[slot.urlField] = null;
+        updates[slot.publicIdField] = null;
+
+        if (previousPublicId) {
+          stalePublicIds.push(previousPublicId);
+        }
+      }
+    }
+
     await category.update(updates);
   } catch (err) {
-    if (newUploadedImage?.imagePublicId) {
-      await mediaService.deleteImageByPublicId(newUploadedImage.imagePublicId);
-    }
+    await cleanupCloudinaryPublicIds(newlyUploadedPublicIds);
 
     if (err?.name === 'SequelizeUniqueConstraintError') {
       throw new AppError(
@@ -383,13 +428,7 @@ export async function updateCategory(id, payload, file = null) {
     throw err;
   }
 
-  if (
-    (newUploadedImage || payload.removeImage === true) &&
-    oldImagePublicId &&
-    oldImagePublicId !== newUploadedImage?.imagePublicId
-  ) {
-    await mediaService.deleteImageByPublicId(oldImagePublicId);
-  }
+  await cleanupCloudinaryPublicIds(stalePublicIds);
 
   return sanitizeCategory(category);
 }
@@ -424,18 +463,30 @@ export async function deleteCategory(id) {
     );
   }
 
-  const oldImagePublicId = category.imagePublicId;
+  const oldPublicIds = CATEGORY_IMAGE_SLOTS.map((slot) => category[slot.publicIdField]).filter(
+    Boolean
+  );
 
   await sequelize.transaction(async (transaction) => {
-    if (oldImagePublicId || category.imageUrl) {
-      await category.update({ imageUrl: null, imagePublicId: null }, { transaction });
+    const hasAnyImageMetadata = CATEGORY_IMAGE_SLOTS.some(
+      (slot) => Boolean(category[slot.publicIdField] || category[slot.urlField])
+    );
+
+    if (hasAnyImageMetadata) {
+      await category.update(
+        {
+          mobileImageUrl: null,
+          mobileImagePublicId: null,
+          desktopImageUrl: null,
+          desktopImagePublicId: null,
+        },
+        { transaction }
+      );
     }
     await category.destroy({ transaction });
   });
 
-  if (oldImagePublicId) {
-    await mediaService.deleteImageByPublicId(oldImagePublicId);
-  }
+  await cleanupCloudinaryPublicIds(oldPublicIds);
 
   return { id: category.id, deleted: true };
 }

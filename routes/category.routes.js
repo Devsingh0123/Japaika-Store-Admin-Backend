@@ -1,13 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import requireAdminAuth, { requirePermissions } from '../middlewares/auth.middleware.js';
-import { uploadSingleImage } from '../middlewares/upload.middleware.js';
+import { uploadCategoryImages } from '../middlewares/upload.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
+import { UUID_REGEX } from '../services/order.service.js';
 import { AppError } from '../utils/http.js';
 import * as categoryController from '../controllers/category.controller.js';
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const nullableTextField = (maxLen, label) =>
   z
@@ -95,7 +93,8 @@ export const updateCategorySchema = z.object({
   sortOrder: sortOrderField,
   seoTitle: nullableTextField(160, 'SEO title'),
   seoDescription: nullableTextField(320, 'SEO description'),
-  removeImage: booleanField,
+  removeMobileImage: booleanField,
+  removeDesktopImage: booleanField,
 });
 
 const listCategoriesQuerySchema = z.object({
@@ -164,7 +163,7 @@ router.post(
   '/',
   requireAdminAuth,
   requirePermissions('categories:create'),
-  uploadSingleImage('image'),
+  uploadCategoryImages(),
   validateBody(createCategorySchema),
   categoryController.createCategory
 );
@@ -174,7 +173,7 @@ router.patch(
   requireAdminAuth,
   requirePermissions('categories:update'),
   validateCategoryIdParam,
-  uploadSingleImage('image'),
+  uploadCategoryImages(),
   validateBody(updateCategorySchema),
   categoryController.updateCategory
 );
