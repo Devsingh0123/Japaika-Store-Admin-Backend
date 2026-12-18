@@ -7,13 +7,15 @@ import {
 } from '../../models/index.js';
 import {
   normalizeAndValidateCouponCode,
-  parseDecimalToMinorUnits,
-  formatMinorUnits,
   validateDiscountPercentage,
   validateRegionalThresholds,
   calculatePercentageDiscountMinor,
   sanitizeCoupon,
 } from '../../services/coupon.service.js';
+import {
+  parseDecimalToMinorUnits,
+  formatMinorUnits,
+} from '../../utils/money.js';
 
 describe('Coupon model alignment with DATABASE_SCHEMA.md', () => {
   it('defines coupons table with exact snake_case columns, visibility enum, and paranoid soft-delete', () => {

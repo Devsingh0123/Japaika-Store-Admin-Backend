@@ -5,12 +5,10 @@ import {
   Coupon,
   COUPON_VISIBILITIES,
 } from '../models/index.js';
+import { formatMinorUnits, parseDecimalToMinorUnits } from '../utils/money.js';
 import { AppError } from '../utils/http.js';
 
 export const COUPON_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{2,31}$/;
-export const MAX_MONEY_MINOR = 9999999999; // 99,999,999.99 (DECIMAL(10, 2))
-
-const DECIMAL_INPUT_REGEX = /^\d+(?:\.\d{1,2})?$/;
 
 export function normalizeAndValidateCouponCode(rawCode) {
   if (typeof rawCode !== 'string') {
@@ -30,58 +28,6 @@ export function normalizeAndValidateCouponCode(rawCode) {
   }
 
   return normalized;
-}
-
-export function formatMinorUnits(minor) {
-  const num = Number(minor);
-  if (!Number.isSafeInteger(num) || num < 0) {
-    throw new AppError(500, 'INTERNAL_SERVER_ERROR', 'Invalid minor currency amount.');
-  }
-  const whole = Math.floor(num / 100);
-  const frac = String(num % 100).padStart(2, '0');
-  return `${whole}.${frac}`;
-}
-
-export function parseDecimalToMinorUnits(
-  value,
-  fieldName,
-  { minMinor = 0, maxMinor = MAX_MONEY_MINOR } = {}
-) {
-  if (typeof value !== 'number' && typeof value !== 'string') {
-    throw new AppError(400, 'VALIDATION_ERROR', `${fieldName} must be a valid decimal number.`, [
-      { field: fieldName, message: 'Invalid numeric value.' },
-    ]);
-  }
-
-  if (typeof value === 'number' && !Number.isFinite(value)) {
-    throw new AppError(400, 'VALIDATION_ERROR', `${fieldName} must be a finite number.`, [
-      { field: fieldName, message: 'Value must be finite.' },
-    ]);
-  }
-
-  const str = String(value).trim();
-  if (!DECIMAL_INPUT_REGEX.test(str)) {
-    throw new AppError(
-      400,
-      'VALIDATION_ERROR',
-      `${fieldName} must be a non-negative number with at most 2 decimal places.`,
-      [{ field: fieldName, message: 'Use up to 2 decimal places.' }]
-    );
-  }
-
-  const [wholeStr, fracStr = ''] = str.split('.');
-  const minor = Number(wholeStr) * 100 + Number(fracStr.padEnd(2, '0'));
-
-  if (!Number.isSafeInteger(minor) || minor < minMinor || minor > maxMinor) {
-    throw new AppError(
-      400,
-      'VALIDATION_ERROR',
-      `${fieldName} must be between ${formatMinorUnits(minMinor)} and ${formatMinorUnits(maxMinor)}.`,
-      [{ field: fieldName, message: 'Value out of allowed range.' }]
-    );
-  }
-
-  return minor;
 }
 
 export function validateDiscountPercentage(rawPct) {

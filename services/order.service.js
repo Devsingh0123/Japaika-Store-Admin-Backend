@@ -12,11 +12,20 @@ import {
   ALL_PAYMENT_STATUSES,
   CANCELLED_BY_ACTORS,
 } from '../models/index.js';
-import { parseDecimalToMinorUnits, formatMinorUnits } from './coupon.service.js';
 import { normalizeSupportedCountry } from './shippingSetting.service.js';
 import razorpayService from './razorpay.service.js';
 import invoiceProxyService from './invoiceProxy.service.js';
-import { UUID_REGEX, parseJsonField, escapeLikeTerm } from '../utils/common.js';
+import {
+  UUID_REGEX,
+  parseJsonField,
+  escapeLikeTerm,
+  buildDateRangeFilter,
+} from '../utils/common.js';
+import {
+  parseDecimalToMinorUnits,
+  decimalToMinorUnits,
+  formatMinorUnits,
+} from '../utils/money.js';
 import { AppError } from '../utils/http.js';
 
 export const ORDER_NUMBER_REGEX = /^JPK-\d{8}-[A-Z0-9]{6}$/i;
@@ -80,13 +89,6 @@ function logOrderAudit(action, admin, orderId, orderNumber, details = {}) {
       timestamp: new Date().toISOString(),
     })
   );
-}
-
-export function decimalToMinorUnits(value) {
-  if (value === null || value === undefined || value === '') return 0;
-  const num = Number(value);
-  if (!Number.isFinite(num) || num < 0) return 0;
-  return Math.round(num * 100);
 }
 
 export function resolveOrderLookup(idOrNumber) {
@@ -314,41 +316,6 @@ export function serializeAdminOrderDetail(order) {
     createdAt: createdAt ? new Date(createdAt).toISOString() : null,
     updatedAt: updatedAt ? new Date(updatedAt).toISOString() : null,
   };
-}
-
-export function buildDateRangeFilter(dateFrom, dateTo) {
-  let fromDate = null;
-  let toDate = null;
-
-  if (dateFrom) {
-    fromDate = new Date(dateFrom);
-    if (Number.isNaN(fromDate.getTime())) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'dateFrom must be a valid ISO 8601 date.', [
-        { field: 'dateFrom', message: 'Invalid start date.' },
-      ]);
-    }
-  }
-
-  if (dateTo) {
-    toDate = new Date(dateTo);
-    if (Number.isNaN(toDate.getTime())) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'dateTo must be a valid ISO 8601 date.', [
-        { field: 'dateTo', message: 'Invalid end date.' },
-      ]);
-    }
-  }
-
-  if (fromDate && toDate && fromDate > toDate) {
-    throw new AppError(400, 'VALIDATION_ERROR', 'dateFrom cannot be later than dateTo.', [
-      { field: 'dateFrom', message: 'Start date must be before or equal to end date.' },
-    ]);
-  }
-
-  if (!fromDate && !toDate) return undefined;
-  const range = {};
-  if (fromDate) range[Op.gte] = fromDate;
-  if (toDate) range[Op.lte] = toDate;
-  return range;
 }
 
 async function restoreOrderInventoryAndCoupon(order, transaction) {

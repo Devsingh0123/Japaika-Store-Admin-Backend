@@ -67,6 +67,38 @@ export function requireSuperAdmin(req, res, next) {
   return requireRoles(ADMIN_ROLES.SUPER_ADMIN)(req, res, next);
 }
 
+export function hasPermission(admin, permissionKey) {
+  if (!admin || admin.status !== ADMIN_STATUSES.ACTIVE) {
+    return false;
+  }
+  if (admin.role === ADMIN_ROLES.SUPER_ADMIN) {
+    return true;
+  }
+  return Array.isArray(admin.permissions) && admin.permissions.includes(permissionKey);
+}
+
+export function hasAllPermissions(admin, requiredPermissions = []) {
+  if (!admin || admin.status !== ADMIN_STATUSES.ACTIVE) {
+    return false;
+  }
+  if (admin.role === ADMIN_ROLES.SUPER_ADMIN) {
+    return true;
+  }
+  const grantedSet = new Set(Array.isArray(admin.permissions) ? admin.permissions : []);
+  return requiredPermissions.every((key) => grantedSet.has(key));
+}
+
+export function hasAnyPermission(admin, candidatePermissions = []) {
+  if (!admin || admin.status !== ADMIN_STATUSES.ACTIVE) {
+    return false;
+  }
+  if (admin.role === ADMIN_ROLES.SUPER_ADMIN) {
+    return true;
+  }
+  const grantedSet = new Set(Array.isArray(admin.permissions) ? admin.permissions : []);
+  return candidatePermissions.some((key) => grantedSet.has(key));
+}
+
 export function requirePermissions(...requiredPermissions) {
   const flatPermissions = requiredPermissions.flat();
 
@@ -87,14 +119,7 @@ export function requirePermissions(...requiredPermissions) {
       return next(err);
     }
 
-    if (req.admin.role === ADMIN_ROLES.SUPER_ADMIN) {
-      return next();
-    }
-
-    const grantedSet = new Set(Array.isArray(req.admin.permissions) ? req.admin.permissions : []);
-    const hasAll = flatPermissions.every((key) => grantedSet.has(key));
-
-    if (!hasAll) {
+    if (!hasAllPermissions(req.admin, flatPermissions)) {
       return next(new AppError(403, 'FORBIDDEN', 'Insufficient permissions for this operation.'));
     }
 
@@ -122,14 +147,7 @@ export function requireAnyPermission(...candidatePermissions) {
       return next(err);
     }
 
-    if (req.admin.role === ADMIN_ROLES.SUPER_ADMIN) {
-      return next();
-    }
-
-    const grantedSet = new Set(Array.isArray(req.admin.permissions) ? req.admin.permissions : []);
-    const hasAny = flatPermissions.some((key) => grantedSet.has(key));
-
-    if (!hasAny) {
+    if (!hasAnyPermission(req.admin, flatPermissions)) {
       return next(new AppError(403, 'FORBIDDEN', 'Insufficient permissions for this operation.'));
     }
 

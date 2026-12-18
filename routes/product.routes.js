@@ -50,6 +50,25 @@ const nullableUuidField = (label = 'ID') =>
       message: `${label} must be a valid UUID or null.`,
     });
 
+const categoryIdsField = z
+  .union([
+    z.array(
+      z
+        .string({ error: 'Each categoryId must be a valid UUID.' })
+        .trim()
+        .refine((val) => UUID_REGEX.test(val), {
+          message: 'Each categoryId must be a valid UUID.',
+        })
+    ),
+    z.null(),
+  ])
+  .optional()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return [];
+    return [...new Set(val)];
+  });
+
 const booleanField = z
   .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
   .optional()
@@ -224,7 +243,8 @@ export const createProductSchema = z.object({
   slug: z.string().trim().max(220).optional(),
   productType: z.enum(ALL_PRODUCT_TYPES).default('simple'),
   status: z.enum(['draft', 'active']).default('draft'),
-  categoryId: nullableUuidField('categoryId'),
+  categoryIds: categoryIdsField,
+  primaryCategoryId: nullableUuidField('primaryCategoryId'),
   shortDescription: nullableTextField(500, 'Short description'),
   sections: sectionsField,
   variantOptions: z
@@ -257,7 +277,8 @@ export const updateProductSchema = z.object({
   slug: z.string().trim().min(1).max(220).optional(),
   productType: z.enum(ALL_PRODUCT_TYPES).optional(),
   status: z.enum(ALL_PRODUCT_STATUSES).optional(),
-  categoryId: nullableUuidField('categoryId'),
+  categoryIds: categoryIdsField,
+  primaryCategoryId: nullableUuidField('primaryCategoryId'),
   shortDescription: nullableTextField(500, 'Short description'),
   sections: sectionsField,
   variantOptions: z

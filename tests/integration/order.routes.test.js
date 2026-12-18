@@ -9,6 +9,7 @@ import {
   AdminRefreshToken,
   User,
   Category,
+  ProductCategory,
   Product,
   ProductVariant,
   Coupon,
@@ -110,7 +111,6 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
     createdProductIds.add(productId);
     const product = await Product.create({
       id: productId,
-      categoryId: catId,
       name: 'Natural Pukhraj Stone',
       slug: `pukhraj-${productId.slice(0, 8)}`,
       productType: 'simple',
@@ -120,6 +120,12 @@ describe('Admin Order Management API integration tests (/api/v1/orders)', () => 
         US: { label: 'Tax', rate: 0 },
       },
       hsnCode: '7103',
+    });
+
+    await ProductCategory.create({
+      productId,
+      categoryId: catId,
+      isPrimary: true,
     });
 
     const variantId = crypto.randomUUID();

@@ -4,7 +4,7 @@ import {
   SUPPORTED_MARKETS,
   SUPPORTED_COUNTRIES,
 } from '../models/index.js';
-import { parseDecimalToMinorUnits, formatMinorUnits } from './coupon.service.js';
+import { parseDecimalToMinorUnits, formatMinorUnits } from '../utils/money.js';
 import { AppError } from '../utils/http.js';
 
 export const MAX_ESTIMATED_DAYS = 90;

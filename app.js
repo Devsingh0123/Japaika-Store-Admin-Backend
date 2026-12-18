@@ -15,6 +15,7 @@ import userRoutes from './routes/user.routes.js';
 import legalPageRoutes from './routes/legalPage.routes.js';
 import faqRoutes from './routes/faq.routes.js';
 import reviewRoutes from './routes/review.routes.js';
+import dashboardRoutes from './routes/dashboard.routes.js';
 import { notFoundHandler, errorHandler } from './middlewares/error.middleware.js';
 import { sendSuccess, sendError } from './utils/http.js';
 
@@ -103,6 +104,7 @@ app.use('/api/v1/users', userRoutes);
 app.use('/api/v1/legal-pages', legalPageRoutes);
 app.use('/api/v1/faqs', faqRoutes);
 app.use('/api/v1/reviews', reviewRoutes);
+app.use('/api/v1/dashboard', dashboardRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

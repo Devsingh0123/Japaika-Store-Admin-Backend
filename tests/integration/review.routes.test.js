@@ -8,6 +8,7 @@ import {
   Admin,
   AdminRefreshToken,
   Category,
+  ProductCategory,
   Product,
   ProductVariant,
   User,
@@ -94,12 +95,17 @@ describe('Reviews Management API integration tests (/api/v1/reviews)', () => {
     createdProductIds.add(productId);
     const product = await Product.create({
       id: productId,
-      categoryId,
       name: `Review Sapphire ${suffix}`,
       slug: `review-sapphire-${suffix}`,
       productType: PRODUCT_TYPES.SIMPLE,
       status: PRODUCT_STATUSES.ACTIVE,
       taxes: { IN: { label: 'GST', rate: 3 }, US: { label: 'Tax', rate: 0 } },
+    });
+
+    await ProductCategory.create({
+      productId,
+      categoryId,
+      isPrimary: true,
     });
 
     const variantId = crypto.randomUUID();

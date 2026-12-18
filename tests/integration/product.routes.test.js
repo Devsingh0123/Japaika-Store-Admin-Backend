@@ -8,6 +8,7 @@ import {
   Admin,
   AdminRefreshToken,
   Category,
+  ProductCategory,
   Product,
   ProductVariant,
   ProductMedia,
@@ -87,12 +88,17 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
     return `japaika_admin_access=${accessCookie}`;
   }
 
-  async function createTestCategory(suffix) {
+  async function createTestCategory(
+    suffix,
+    { namePrefix = 'Gemstones', parentId = null, isActive = true } = {}
+  ) {
+    const uniquePart = `${suffix}-${crypto.randomUUID().slice(0, 6)}`;
     const category = await Category.create({
       id: crypto.randomUUID(),
-      name: `Gemstones ${suffix}`,
-      slug: `gemstones-${suffix}`,
-      isActive: true,
+      parentId,
+      name: `${namePrefix} ${uniquePart}`,
+      slug: `${namePrefix.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${uniquePart}`,
+      isActive,
       sortOrder: 1,
     });
     createdCategoryIds.add(category.id);
@@ -275,8 +281,10 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
     const assignCatRes = await request(app)
       .patch(`/api/v1/products/${draftProduct.id}`)
       .set('Cookie', cookie)
-      .send({ categoryId: category.id });
+      .send({ categoryIds: [category.id] });
     assert.equal(assignCatRes.status, 200);
+    assert.equal(assignCatRes.body.data.product.primaryCategoryId, category.id);
+    assert.deepEqual(assignCatRes.body.data.product.categoryIds, [category.id]);
 
     const mediaUploadRes = await request(app)
       .post(`/api/v1/products/${draftProduct.id}/media`)
@@ -413,7 +421,8 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
       name: `Ceylon Yellow Sapphire Ring ${suffix}`,
       productType: 'variant',
       status: 'active',
-      categoryId: category.id,
+      categoryIds: [category.id],
+      primaryCategoryId: category.id,
       taxes: {
         IN: { label: 'GST', rate: 3 },
         US: { label: 'Tax', rate: 0 },
@@ -729,5 +738,181 @@ describe('Product Management API integration tests (/api/v1/products)', () => {
       .send({ sections: [] });
     assert.equal(clearSectionsRes.status, 200);
     assert.deepEqual(clearSectionsRes.body.data.product.sections, []);
+  });
+
+  it('supports multi-category & subcategory assignments, primary preservation, category filtering, inactive category guards, atomic sync, and safe soft-delete category cleanup', async () => {
+    const cookie = await createAndLoginAdmin(ADMIN_ROLES.ADMIN);
+    const suffix = crypto.randomUUID().slice(0, 8);
+
+    const primaryCat = await createTestCategory(suffix, { namePrefix: 'PrimaryGem' });
+    const secondarySubCat = await createTestCategory(suffix, {
+      namePrefix: 'SubSapphire',
+      parentId: primaryCat.id,
+    });
+    const thirdCat = await createTestCategory(suffix, { namePrefix: 'ThirdWearable' });
+    const inactiveCat = await createTestCategory(suffix, {
+      namePrefix: 'InactiveSeason',
+      isActive: false,
+    });
+
+    // 1. Draft product with multiple categories + inactive category succeeds and auto-defaults primaryCategoryId
+    const draftRes = await request(app)
+      .post('/api/v1/products')
+      .set('Cookie', cookie)
+      .send({
+        name: `Multi Cat Draft ${suffix}`,
+        productType: 'simple',
+        status: 'draft',
+        categoryIds: [inactiveCat.id],
+        variants: {
+          prices: { IN: { currency: 'INR', price: 9500 } },
+          stockQuantity: 3,
+        },
+      });
+    assert.equal(draftRes.status, 201);
+    const product = draftRes.body.data.product;
+    createdProductIds.add(product.id);
+    assert.equal(product.primaryCategoryId, inactiveCat.id);
+    assert.deepEqual(product.categoryIds, [inactiveCat.id]);
+    assert.equal(product.categories[0].isActive, false);
+
+    // 2. Upload image, then verify publishing with only inactive category fails with 400 PUBLISH_VALIDATION_FAILED
+    await request(app)
+      .post(`/api/v1/products/${product.id}/media`)
+      .set('Cookie', cookie)
+      .attach('media', VALID_PNG_BUFFER, { filename: 'multi.png', contentType: 'image/png' });
+
+    const inactivePublishRes = await request(app)
+      .patch(`/api/v1/products/${product.id}/status`)
+      .set('Cookie', cookie)
+      .send({ status: 'active' });
+    assert.equal(inactivePublishRes.status, 400);
+    assert.equal(inactivePublishRes.body.error.code, 'PUBLISH_VALIDATION_FAILED');
+    assert.ok(inactivePublishRes.body.error.details.some((d) => d.field === 'categoryIds'));
+
+    // 3. Assign active primary + secondary subcategory + inactive category, then publish cleanly
+    const assignMultiRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', cookie)
+      .send({
+        status: 'active',
+        categoryIds: [secondarySubCat.id, primaryCat.id, inactiveCat.id],
+        primaryCategoryId: primaryCat.id,
+      });
+    assert.equal(assignMultiRes.status, 200);
+    assert.equal(assignMultiRes.body.data.product.status, 'active');
+    assert.equal(assignMultiRes.body.data.product.primaryCategoryId, primaryCat.id);
+    assert.equal(assignMultiRes.body.data.product.category.id, primaryCat.id);
+    assert.equal(assignMultiRes.body.data.product.categories.length, 3);
+    assert.ok(assignMultiRes.body.data.product.categories[0].isPrimary);
+
+    // 4. PATCH updating categoryIds WITHOUT primaryCategoryId preserves existing primaryCategoryId
+    const preservePrimaryRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', cookie)
+      .send({
+        categoryIds: [thirdCat.id, secondarySubCat.id, primaryCat.id],
+      });
+    assert.equal(preservePrimaryRes.status, 200);
+    assert.equal(preservePrimaryRes.body.data.product.primaryCategoryId, primaryCat.id);
+    assert.deepEqual(
+      new Set(preservePrimaryRes.body.data.product.categoryIds),
+      new Set([thirdCat.id, secondarySubCat.id, primaryCat.id])
+    );
+
+    // 5. Filtering GET /api/v1/products?categoryId matches secondary subcategory while keeping canonical primary category
+    const filterBySubRes = await request(app)
+      .get(`/api/v1/products?categoryId=${secondarySubCat.id}`)
+      .set('Cookie', cookie);
+    assert.equal(filterBySubRes.status, 200);
+    assert.equal(filterBySubRes.body.data.items.length, 1);
+    assert.equal(filterBySubRes.body.data.items[0].id, product.id);
+    assert.equal(filterBySubRes.body.data.items[0].category.id, primaryCat.id);
+
+    // 6. Both primary and secondary assigned categories are protected against delete (409 CATEGORY_HAS_PRODUCTS)
+    const blockedSecondaryDel = await request(app)
+      .delete(`/api/v1/categories/${secondarySubCat.id}`)
+      .set('Cookie', cookie);
+    assert.equal(blockedSecondaryDel.status, 409);
+    assert.equal(blockedSecondaryDel.body.error.code, 'CATEGORY_HAS_PRODUCTS');
+
+    // 7. Switching primaryCategoryId explicitly without sending categoryIds updates primary cleanly
+    const switchPrimaryRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', cookie)
+      .send({ primaryCategoryId: thirdCat.id });
+    assert.equal(switchPrimaryRes.status, 200);
+    assert.equal(switchPrimaryRes.body.data.product.primaryCategoryId, thirdCat.id);
+
+    // Rejects unassigned primaryCategoryId and unknown category UUIDs
+    const unassignedPrimaryRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', cookie)
+      .send({ primaryCategoryId: inactiveCat.id });
+    assert.equal(unassignedPrimaryRes.status, 400);
+    assert.equal(unassignedPrimaryRes.body.error.code, 'VALIDATION_ERROR');
+
+    const missingCategoryRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', cookie)
+      .send({ categoryIds: [primaryCat.id, crypto.randomUUID()] });
+    assert.equal(missingCategoryRes.status, 404);
+    assert.equal(missingCategoryRes.body.error.code, 'CATEGORY_NOT_FOUND');
+
+    // Removing the previous primary auto-falls back to the first item in new categoryIds
+    const removePrimaryRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', cookie)
+      .send({ categoryIds: [secondarySubCat.id, primaryCat.id] });
+    assert.equal(removePrimaryRes.status, 200);
+    assert.equal(removePrimaryRes.body.data.product.primaryCategoryId, secondarySubCat.id);
+
+    // 8. Clearing all categories on active product fails with 400 PUBLISH_VALIDATION_FAILED
+    const clearActiveCatRes = await request(app)
+      .patch(`/api/v1/products/${product.id}`)
+      .set('Cookie', cookie)
+      .send({ categoryIds: [] });
+    assert.equal(clearActiveCatRes.status, 400);
+    assert.equal(clearActiveCatRes.body.error.code, 'PUBLISH_VALIDATION_FAILED');
+
+    // 9. Atomic sync rollback check: if ProductCategory.bulkCreate throws during update, existing assignments remain untouched
+    const syncFailMock = mock.method(ProductCategory, 'bulkCreate', async () => {
+      throw new Error('Simulated join table failure');
+    });
+    try {
+      const atomicFailRes = await request(app)
+        .patch(`/api/v1/products/${product.id}`)
+        .set('Cookie', cookie)
+        .send({ categoryIds: [thirdCat.id], primaryCategoryId: thirdCat.id });
+      assert.equal(atomicFailRes.status, 500);
+    } finally {
+      syncFailMock.mock.restore();
+    }
+
+    const afterRollbackRes = await request(app)
+      .get(`/api/v1/products/${product.id}`)
+      .set('Cookie', cookie);
+    assert.equal(afterRollbackRes.status, 200);
+    assert.equal(afterRollbackRes.body.data.product.primaryCategoryId, secondarySubCat.id);
+    assert.deepEqual(
+      new Set(afterRollbackRes.body.data.product.categoryIds),
+      new Set([secondarySubCat.id, primaryCat.id])
+    );
+
+    // 10. Soft-deleting the product unblocks deleting its previously assigned categories
+    const delProdRes = await request(app)
+      .delete(`/api/v1/products/${product.id}`)
+      .set('Cookie', cookie);
+    assert.equal(delProdRes.status, 200);
+
+    const delSubAfterSoftDel = await request(app)
+      .delete(`/api/v1/categories/${secondarySubCat.id}`)
+      .set('Cookie', cookie);
+    assert.equal(delSubAfterSoftDel.status, 200);
+
+    const delPrimaryAfterSoftDel = await request(app)
+      .delete(`/api/v1/categories/${primaryCat.id}`)
+      .set('Cookie', cookie);
+    assert.equal(delPrimaryAfterSoftDel.status, 200);
   });
 });

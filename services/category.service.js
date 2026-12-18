@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Op } from 'sequelize';
-import { sequelize, Category, Product } from '../models/index.js';
+import { sequelize, Category, Product, ProductCategory } from '../models/index.js';
 import { escapeLikeTerm } from '../utils/common.js';
 import mediaService, { CLOUDINARY_FOLDERS } from './media.service.js';
 import { AppError } from '../utils/http.js';
@@ -451,8 +451,16 @@ export async function deleteCategory(id) {
     );
   }
 
-  const productCount = await Product.count({
+  const productCount = await ProductCategory.count({
     where: { categoryId: id },
+    include: [
+      {
+        model: Product,
+        as: 'product',
+        attributes: [],
+        required: true,
+      },
+    ],
   });
 
   if (productCount > 0) {

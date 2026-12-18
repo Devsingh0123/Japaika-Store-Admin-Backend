@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   Category,
+  ProductCategory,
   Product,
   ProductVariant,
   ProductMedia,
@@ -23,6 +24,8 @@ import {
   normalizeAndValidateTaxes,
   sanitizeProductSections,
   normalizeAndValidateProductSections,
+  extractProductCategories,
+  resolveCategoryAssignmentPlan,
   sanitizeMediaItem,
   sanitizeProductDetail,
   sanitizeProductListItem,
@@ -43,7 +46,6 @@ describe('Product, ProductVariant & ProductMedia models alignment with DATABASE_
       Object.values(Product.rawAttributes).map((a) => a.field),
       [
         'id',
-        'category_id',
         'name',
         'slug',
         'product_type',
@@ -124,8 +126,20 @@ describe('Product, ProductVariant & ProductMedia models alignment with DATABASE_
     );
     assert.deepEqual(ProductMedia.rawAttributes.mediaType.values, [...ALL_PRODUCT_MEDIA_TYPES]);
 
+    assert.equal(ProductCategory.getTableName(), 'product_categories');
+    assert.equal(ProductCategory.options.updatedAt, false);
+    assert.deepEqual(
+      Object.values(ProductCategory.rawAttributes).map((a) => a.field),
+      ['product_id', 'category_id', 'is_primary', 'created_at']
+    );
+
     assert.ok(Category.associations.products);
-    assert.ok(Product.associations.category);
+    assert.ok(Product.associations.categories);
+    assert.ok(Product.associations.categoryLinks);
+    assert.ok(ProductCategory.associations.product);
+    assert.ok(Category.associations.productLinks);
+    assert.ok(ProductCategory.associations.category);
+    assert.equal(Product.associations.category, undefined);
     assert.ok(Product.associations.variants);
     assert.ok(Product.associations.media);
   });
@@ -326,6 +340,24 @@ describe('Product slug, SKU, option signature, regional pricing, country taxes &
       slug: 'ceylon-sapphire',
       product_type: 'simple',
       status: 'active',
+      categories: [
+        {
+          id: 'cat-sec-1',
+          name: 'Healing Stones',
+          slug: 'healing-stones',
+          parent_id: null,
+          is_active: true,
+          ProductCategory: { isPrimary: false },
+        },
+        {
+          id: 'cat-pri-1',
+          name: 'Gemstones',
+          slug: 'gemstones',
+          parent_id: null,
+          is_active: true,
+          ProductCategory: { isPrimary: true },
+        },
+      ],
       taxes: { IN: { label: 'GST', rate: 3 }, US: { label: 'Tax', rate: 0 } },
       is_featured: false,
       is_best_seller: true,
@@ -333,6 +365,11 @@ describe('Product slug, SKU, option signature, regional pricing, country taxes &
       media: [],
       created_at: new Date('2026-12-02T10:00:00.000Z'),
       updated_at: new Date('2026-12-02T10:00:00.000Z'),
+    });
+    assert.deepEqual(serializedProduct.category, {
+      id: 'cat-pri-1',
+      name: 'Gemstones',
+      slug: 'gemstones',
     });
     assert.equal(serializedProduct.isFeatured, false);
     assert.equal(serializedProduct.isBestSeller, true);
@@ -348,10 +385,41 @@ describe('Product slug, SKU, option signature, regional pricing, country taxes &
       slug: 'rudraksha-mala',
       product_type: 'simple',
       status: 'draft',
+      categories: [
+        {
+          id: 'cat-sub-1',
+          name: 'Blue Sapphire',
+          slug: 'blue-sapphire',
+          parent_id: 'cat-pri-1',
+          is_active: false,
+          ProductCategory: { isPrimary: false },
+        },
+        {
+          id: 'cat-pri-1',
+          name: 'Gemstones',
+          slug: 'gemstones',
+          parent_id: null,
+          is_active: true,
+          ProductCategory: { isPrimary: true },
+        },
+      ],
       taxes: { IN: { label: 'GST', rate: 0 }, US: { label: 'Tax', rate: 0 } },
       variants: [],
       media: [],
     });
+    assert.equal(serializedDefaultDetail.primaryCategoryId, 'cat-pri-1');
+    assert.deepEqual(serializedDefaultDetail.categoryIds, ['cat-pri-1', 'cat-sub-1']);
+    assert.deepEqual(serializedDefaultDetail.category, {
+      id: 'cat-pri-1',
+      name: 'Gemstones',
+      slug: 'gemstones',
+      parentId: null,
+      isActive: true,
+    });
+    assert.equal(serializedDefaultDetail.categories.length, 2);
+    assert.equal(serializedDefaultDetail.categories[0].isPrimary, true);
+    assert.equal(serializedDefaultDetail.categories[1].isActive, false);
+    assert.equal('categoryId' in serializedDefaultDetail, false);
     assert.equal(serializedDefaultDetail.isBestSeller, false);
     assert.equal('gstRate' in serializedDefaultDetail, false);
     assert.deepEqual(serializedDefaultDetail.sections, []);
@@ -427,5 +495,105 @@ describe('Product slug, SKU, option signature, regional pricing, country taxes &
     );
     assert.equal('specifications' in sanitizedDetail, false);
     assert.deepEqual(sanitizeProductSections('invalid-json'), []);
+  });
+
+  it('resolves multi-category assignment plans with primary auto-default, preservation, and validation', () => {
+    const c1 = '11111111-1111-4111-8111-111111111111';
+    const c2 = '22222222-2222-4222-8222-222222222222';
+    const c3 = '33333333-3333-4333-8333-333333333333';
+
+    assert.deepEqual(resolveCategoryAssignmentPlan({}), {
+      nextCategoryIds: [],
+      nextPrimaryCategoryId: null,
+      shouldSync: false,
+    });
+
+    // Auto-defaults primaryCategoryId to categoryIds[0] when omitted
+    assert.deepEqual(
+      resolveCategoryAssignmentPlan({
+        categoryIdsInput: [c1, c2, c1],
+      }),
+      {
+        nextCategoryIds: [c1, c2],
+        nextPrimaryCategoryId: c1,
+        shouldSync: true,
+      }
+    );
+
+    // Preserves existing primary when updating categoryIds without specifying primaryCategoryId
+    assert.deepEqual(
+      resolveCategoryAssignmentPlan({
+        categoryIdsInput: [c3, c2],
+        existingLinks: [
+          { categoryId: c1, isPrimary: false },
+          { categoryId: c2, isPrimary: true },
+        ],
+      }),
+      {
+        nextCategoryIds: [c3, c2],
+        nextPrimaryCategoryId: c2,
+        shouldSync: true,
+      }
+    );
+
+    // Falls back to categoryIds[0] when previous primary was removed
+    assert.deepEqual(
+      resolveCategoryAssignmentPlan({
+        categoryIdsInput: [c3, c1],
+        existingLinks: [
+          { categoryId: c1, isPrimary: false },
+          { categoryId: c2, isPrimary: true },
+        ],
+      }),
+      {
+        nextCategoryIds: [c3, c1],
+        nextPrimaryCategoryId: c3,
+        shouldSync: true,
+      }
+    );
+
+    // Switches primary when only primaryCategoryId is passed for an already-assigned category
+    assert.deepEqual(
+      resolveCategoryAssignmentPlan({
+        primaryCategoryIdInput: c1,
+        existingLinks: [
+          { categoryId: c1, isPrimary: false },
+          { categoryId: c2, isPrimary: true },
+        ],
+      }),
+      {
+        nextCategoryIds: [c1, c2],
+        nextPrimaryCategoryId: c1,
+        shouldSync: true,
+      }
+    );
+
+    // Rejects primaryCategoryId not present in categoryIds or assigned links
+    assert.throws(
+      () =>
+        resolveCategoryAssignmentPlan({
+          categoryIdsInput: [c1, c2],
+          primaryCategoryIdInput: c3,
+        }),
+      { code: 'VALIDATION_ERROR' }
+    );
+    assert.throws(
+      () =>
+        resolveCategoryAssignmentPlan({
+          primaryCategoryIdInput: c3,
+          existingLinks: [{ categoryId: c1, isPrimary: true }],
+        }),
+      { code: 'VALIDATION_ERROR' }
+    );
+    assert.throws(
+      () =>
+        resolveCategoryAssignmentPlan({
+          categoryIdsInput: [],
+          primaryCategoryIdInput: c1,
+        }),
+      { code: 'VALIDATION_ERROR' }
+    );
+
+    assert.deepEqual(extractProductCategories({ categories: [] }), []);
   });
 });

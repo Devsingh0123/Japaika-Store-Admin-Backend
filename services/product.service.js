@@ -3,6 +3,7 @@ import { Op } from 'sequelize';
 import {
   sequelize,
   Category,
+  ProductCategory,
   Product,
   ProductVariant,
   ProductMedia,
@@ -610,9 +611,54 @@ export function sanitizeCertificate(plainProduct) {
   };
 }
 
+const PRODUCT_CATEGORIES_INCLUDE = Object.freeze({
+  model: Category,
+  as: 'categories',
+  attributes: ['id', 'name', 'slug', 'parentId', 'isActive'],
+  through: { attributes: ['isPrimary'] },
+  required: false,
+});
+
+function resolveIsPrimaryCategoryLink(cat) {
+  if (cat?.ProductCategory && typeof cat.ProductCategory === 'object') {
+    return Boolean(cat.ProductCategory.isPrimary ?? cat.ProductCategory.is_primary);
+  }
+  if (cat?.productCategory && typeof cat.productCategory === 'object') {
+    return Boolean(cat.productCategory.isPrimary ?? cat.productCategory.is_primary);
+  }
+  if (cat?.product_categories && typeof cat.product_categories === 'object') {
+    return Boolean(cat.product_categories.isPrimary ?? cat.product_categories.is_primary);
+  }
+  return Boolean(cat?.isPrimary ?? cat?.is_primary ?? false);
+}
+
+export function extractProductCategories(plain) {
+  if (!Array.isArray(plain?.categories) || plain.categories.length === 0) {
+    return [];
+  }
+
+  return plain.categories
+    .filter((cat) => cat && cat.id)
+    .map((cat) => ({
+      id: cat.id,
+      name: cat.name,
+      slug: cat.slug,
+      parentId: cat.parentId ?? cat.parent_id ?? null,
+      isActive: Boolean(cat.isActive ?? cat.is_active ?? true),
+      isPrimary: resolveIsPrimaryCategoryLink(cat),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.isPrimary) - Number(a.isPrimary) ||
+        String(a.name || '').localeCompare(String(b.name || ''))
+    );
+}
+
 export function sanitizeProductDetail(productInstance) {
   if (!productInstance) return null;
   const plain = toPlainRecord(productInstance);
+  const categories = extractProductCategories(plain);
+  const primaryCategory = categories.find((c) => c.isPrimary) || categories[0] || null;
 
   const media = Array.isArray(plain.media)
     ? [...plain.media]
@@ -632,16 +678,18 @@ export function sanitizeProductDetail(productInstance) {
 
   return {
     id: plain.id,
-    categoryId: plain.categoryId ?? plain.category_id ?? null,
-    category: plain.category
+    primaryCategoryId: primaryCategory ? primaryCategory.id : null,
+    categoryIds: categories.map((c) => c.id),
+    category: primaryCategory
       ? {
-          id: plain.category.id,
-          name: plain.category.name,
-          slug: plain.category.slug,
-          parentId: plain.category.parentId ?? plain.category.parent_id ?? null,
-          isActive: Boolean(plain.category.isActive ?? plain.category.is_active ?? true),
+          id: primaryCategory.id,
+          name: primaryCategory.name,
+          slug: primaryCategory.slug,
+          parentId: primaryCategory.parentId,
+          isActive: primaryCategory.isActive,
         }
       : null,
+    categories,
     name: plain.name,
     slug: plain.slug,
     productType: plain.productType ?? plain.product_type,
@@ -747,34 +795,211 @@ async function ensureProductSlugAvailable(slug, excludeProductId = null) {
   }
 }
 
-async function validateCategoryAssignment(categoryId, requireActive = false) {
-  if (!categoryId) {
-    if (requireActive) {
-      throw new AppError(
-        400,
-        'PUBLISH_VALIDATION_FAILED',
-        'A valid active category is required to publish a product.',
-        [{ field: 'categoryId', message: 'Category is required to publish.' }]
-      );
+export function resolveCategoryAssignmentPlan({
+  categoryIdsInput,
+  primaryCategoryIdInput,
+  existingLinks = [],
+} = {}) {
+  const existingCategoryIds = existingLinks.map((link) => link.categoryId);
+  const existingPrimaryCategoryId =
+    existingLinks.find((link) => Boolean(link.isPrimary))?.categoryId ??
+    existingCategoryIds[0] ??
+    null;
+
+  const hasCategoryIds = categoryIdsInput !== undefined;
+  const hasPrimaryCategoryId = primaryCategoryIdInput !== undefined;
+
+  if (!hasCategoryIds && !hasPrimaryCategoryId) {
+    return {
+      nextCategoryIds: existingCategoryIds,
+      nextPrimaryCategoryId: existingPrimaryCategoryId,
+      shouldSync: false,
+    };
+  }
+
+  if (hasCategoryIds) {
+    const nextCategoryIds = Array.isArray(categoryIdsInput)
+      ? [...new Set(categoryIdsInput)]
+      : [];
+
+    if (nextCategoryIds.length === 0) {
+      if (primaryCategoryIdInput !== undefined && primaryCategoryIdInput !== null) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'primaryCategoryId cannot be set when categoryIds is empty.',
+          [
+            {
+              field: 'primaryCategoryId',
+              message: 'primaryCategoryId must be included in categoryIds.',
+            },
+          ]
+        );
+      }
+
+      return {
+        nextCategoryIds: [],
+        nextPrimaryCategoryId: null,
+        shouldSync: true,
+      };
     }
-    return null;
+
+    let nextPrimaryCategoryId;
+    if (primaryCategoryIdInput !== undefined && primaryCategoryIdInput !== null) {
+      if (!nextCategoryIds.includes(primaryCategoryIdInput)) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'primaryCategoryId must be included in categoryIds.',
+          [
+            {
+              field: 'primaryCategoryId',
+              message: 'primaryCategoryId must be included in categoryIds.',
+            },
+          ]
+        );
+      }
+      nextPrimaryCategoryId = primaryCategoryIdInput;
+    } else if (
+      existingPrimaryCategoryId &&
+      nextCategoryIds.includes(existingPrimaryCategoryId)
+    ) {
+      nextPrimaryCategoryId = existingPrimaryCategoryId;
+    } else {
+      nextPrimaryCategoryId = nextCategoryIds[0];
+    }
+
+    return {
+      nextCategoryIds,
+      nextPrimaryCategoryId,
+      shouldSync: true,
+    };
   }
 
-  const category = await Category.findByPk(categoryId);
-  if (!category) {
-    throw new AppError(404, 'CATEGORY_NOT_FOUND', 'Assigned category not found.');
-  }
-
-  if (requireActive && !category.isActive) {
+  // Only primaryCategoryId was provided; validate against currently assigned categories
+  if (primaryCategoryIdInput === null) {
+    if (existingCategoryIds.length === 0) {
+      return {
+        nextCategoryIds: [],
+        nextPrimaryCategoryId: null,
+        shouldSync: false,
+      };
+    }
     throw new AppError(
       400,
-      'PUBLISH_VALIDATION_FAILED',
-      'Cannot publish a product under an inactive category.',
-      [{ field: 'categoryId', message: 'Assigned category is inactive.' }]
+      'VALIDATION_ERROR',
+      'primaryCategoryId cannot be null while categories are assigned.',
+      [
+        {
+          field: 'primaryCategoryId',
+          message:
+            'Select a primary category from the assigned categories or clear categoryIds.',
+        },
+      ]
     );
   }
 
-  return category;
+  if (!existingCategoryIds.includes(primaryCategoryIdInput)) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'primaryCategoryId must be one of the currently assigned categories.',
+      [
+        {
+          field: 'primaryCategoryId',
+          message: 'primaryCategoryId must be included in the product’s assigned categories.',
+        },
+      ]
+    );
+  }
+
+  return {
+    nextCategoryIds: existingCategoryIds,
+    nextPrimaryCategoryId: primaryCategoryIdInput,
+    shouldSync: primaryCategoryIdInput !== existingPrimaryCategoryId,
+  };
+}
+
+async function validateAssignedCategories(categoryIds = []) {
+  if (!Array.isArray(categoryIds) || categoryIds.length === 0) {
+    return [];
+  }
+
+  const categories = await Category.findAll({
+    where: { id: { [Op.in]: categoryIds } },
+    attributes: ['id', 'name', 'slug', 'parentId', 'isActive'],
+  });
+
+  if (categories.length !== categoryIds.length) {
+    throw new AppError(
+      404,
+      'CATEGORY_NOT_FOUND',
+      'One or more assigned categories were not found.'
+    );
+  }
+
+  return categories;
+}
+
+async function syncProductCategories(
+  productId,
+  nextCategoryIds,
+  nextPrimaryCategoryId,
+  { existingLinks = [], transaction }
+) {
+  if (nextCategoryIds.length === 0) {
+    if (existingLinks.length > 0) {
+      await ProductCategory.destroy({
+        where: { productId },
+        transaction,
+      });
+    }
+    return;
+  }
+
+  const nextIdSet = new Set(nextCategoryIds);
+  const existingByCategoryId = new Map(
+    existingLinks.map((link) => [link.categoryId, Boolean(link.isPrimary)])
+  );
+
+  const removedCategoryIds = existingLinks
+    .map((link) => link.categoryId)
+    .filter((catId) => !nextIdSet.has(catId));
+
+  if (removedCategoryIds.length > 0) {
+    await ProductCategory.destroy({
+      where: {
+        productId,
+        categoryId: { [Op.in]: removedCategoryIds },
+      },
+      transaction,
+    });
+  }
+
+  for (const catId of nextCategoryIds) {
+    const shouldBePrimary = catId === nextPrimaryCategoryId;
+    if (existingByCategoryId.has(catId) && existingByCategoryId.get(catId) !== shouldBePrimary) {
+      await ProductCategory.update(
+        { isPrimary: shouldBePrimary },
+        {
+          where: { productId, categoryId: catId },
+          transaction,
+        }
+      );
+    }
+  }
+
+  const rowsToInsert = nextCategoryIds
+    .filter((catId) => !existingByCategoryId.has(catId))
+    .map((catId) => ({
+      productId,
+      categoryId: catId,
+      isPrimary: catId === nextPrimaryCategoryId,
+    }));
+
+  if (rowsToInsert.length > 0) {
+    await ProductCategory.bulkCreate(rowsToInsert, { transaction });
+  }
 }
 
 function normalizeAndValidateVariantsInput({
@@ -930,7 +1155,7 @@ async function ensureSkusAvailableInDb(variants, excludeProductId = null) {
 function assertPublishRequirements({
   status,
   productType,
-  categoryId,
+  assignedCategories = [],
   variantOptions,
   variants,
   imageCount,
@@ -939,10 +1164,20 @@ function assertPublishRequirements({
 
   const issues = [];
 
-  if (!categoryId) {
+  if (!Array.isArray(assignedCategories) || assignedCategories.length === 0) {
     issues.push({
-      field: 'categoryId',
-      message: 'An active category is required to publish a product.',
+      field: 'categoryIds',
+      message: 'At least one active category is required to publish a product.',
+    });
+  } else if (
+    !assignedCategories.some((cat) => {
+      const plainCat = toPlainRecord(cat);
+      return Boolean(plainCat?.isActive ?? plainCat?.is_active);
+    })
+  ) {
+    issues.push({
+      field: 'categoryIds',
+      message: 'At least one assigned category must be active to publish a product.',
     });
   }
 
@@ -1016,7 +1251,12 @@ export async function listProducts({
   }
 
   if (categoryId) {
-    where.categoryId = categoryId;
+    where[Op.and] = [
+      ...(Array.isArray(where[Op.and]) ? where[Op.and] : []),
+      sequelize.literal(
+        `EXISTS (SELECT 1 FROM product_categories pc_filter WHERE pc_filter.product_id = Product.id AND pc_filter.category_id = ${sequelize.escape(categoryId)})`
+      ),
+    ];
   }
 
   if (productType) {
@@ -1059,12 +1299,7 @@ export async function listProducts({
   const allMatches = await Product.findAll({
     where,
     include: [
-      {
-        model: Category,
-        as: 'category',
-        attributes: ['id', 'name', 'slug', 'parent_id', 'is_active'],
-        required: false,
-      },
+      PRODUCT_CATEGORIES_INCLUDE,
       {
         model: ProductVariant,
         as: 'variants',
@@ -1115,12 +1350,7 @@ export async function listProducts({
 export async function getProductById(id) {
   const product = await Product.findByPk(id, {
     include: [
-      {
-        model: Category,
-        as: 'category',
-        attributes: ['id', 'name', 'slug', 'parent_id', 'is_active'],
-        required: false,
-      },
+      PRODUCT_CATEGORIES_INCLUDE,
       {
         model: ProductVariant,
         as: 'variants',
@@ -1153,10 +1383,11 @@ export async function createProduct(payload, files = {}) {
   const sections = normalizeAndValidateProductSections(payload.sections) ?? [];
 
   await ensureProductSlugAvailable(slug);
-  await validateCategoryAssignment(
-    payload.categoryId ?? null,
-    status === PRODUCT_STATUSES.ACTIVE
-  );
+  const categoryPlan = resolveCategoryAssignmentPlan({
+    categoryIdsInput: payload.categoryIds,
+    primaryCategoryIdInput: payload.primaryCategoryId,
+  });
+  const assignedCategories = await validateAssignedCategories(categoryPlan.nextCategoryIds);
 
   const variantOptions =
     productType === PRODUCT_TYPES.VARIANT ? payload.variantOptions ?? [] : null;
@@ -1186,7 +1417,7 @@ export async function createProduct(payload, files = {}) {
   assertPublishRequirements({
     status,
     productType,
-    categoryId: payload.categoryId ?? null,
+    assignedCategories,
     variantOptions,
     variants: normalizedVariants,
     imageCount: uploadedImageCount,
@@ -1221,7 +1452,6 @@ export async function createProduct(payload, files = {}) {
       await Product.create(
         {
           id: productId,
-          categoryId: payload.categoryId ?? null,
           name: payload.name.trim(),
           slug,
           productType,
@@ -1248,6 +1478,15 @@ export async function createProduct(payload, files = {}) {
         },
         { transaction }
       );
+
+      if (categoryPlan.shouldSync && categoryPlan.nextCategoryIds.length > 0) {
+        await syncProductCategories(
+          productId,
+          categoryPlan.nextCategoryIds,
+          categoryPlan.nextPrimaryCategoryId,
+          { transaction }
+        );
+      }
 
       for (const variant of normalizedVariants) {
         await ProductVariant.create(
@@ -1325,6 +1564,7 @@ export async function createProduct(payload, files = {}) {
 export async function updateProduct(id, payload) {
   const product = await Product.findByPk(id, {
     include: [
+      { model: ProductCategory, as: 'categoryLinks', required: false },
       { model: ProductVariant, as: 'variants', required: false },
       { model: ProductMedia, as: 'media', required: false },
     ],
@@ -1346,13 +1586,16 @@ export async function updateProduct(id, payload) {
 
   const nextProductType = payload.productType ?? product.productType;
   const nextStatus = payload.status ?? product.status;
-  const nextCategoryId =
-    payload.categoryId !== undefined ? payload.categoryId : product.categoryId;
-
-  await validateCategoryAssignment(
-    nextCategoryId,
-    nextStatus === PRODUCT_STATUSES.ACTIVE
-  );
+  const existingLinks = (product.categoryLinks || []).map((link) => ({
+    categoryId: link.categoryId,
+    isPrimary: Boolean(link.isPrimary),
+  }));
+  const categoryPlan = resolveCategoryAssignmentPlan({
+    categoryIdsInput: payload.categoryIds,
+    primaryCategoryIdInput: payload.primaryCategoryId,
+    existingLinks,
+  });
+  const assignedCategories = await validateAssignedCategories(categoryPlan.nextCategoryIds);
 
   const nextTaxes =
     payload.taxes !== undefined
@@ -1402,7 +1645,7 @@ export async function updateProduct(id, payload) {
   assertPublishRequirements({
     status: nextStatus,
     productType: nextProductType,
-    categoryId: nextCategoryId,
+    assignedCategories,
     variantOptions: nextVariantOptions,
     variants: normalizedVariants,
     imageCount: currentImageCount,
@@ -1414,7 +1657,6 @@ export async function updateProduct(id, payload) {
       slug: nextSlug,
       productType: nextProductType,
       status: nextStatus,
-      categoryId: nextCategoryId,
       taxes: nextTaxes,
       variantOptions: nextVariantOptions,
     };
@@ -1449,6 +1691,15 @@ export async function updateProduct(id, payload) {
     }
 
     await product.update(productUpdates, { transaction });
+
+    if (categoryPlan.shouldSync) {
+      await syncProductCategories(
+        product.id,
+        categoryPlan.nextCategoryIds,
+        categoryPlan.nextPrimaryCategoryId,
+        { existingLinks, transaction }
+      );
+    }
 
     if (payload.variants !== undefined) {
       const existingVariants = product.variants || [];
@@ -1514,6 +1765,7 @@ export async function updateProduct(id, payload) {
 export async function updateProductStatus(id, { status }) {
   const product = await Product.findByPk(id, {
     include: [
+      PRODUCT_CATEGORIES_INCLUDE,
       { model: ProductVariant, as: 'variants', required: false },
       { model: ProductMedia, as: 'media', required: false },
     ],
@@ -1524,7 +1776,6 @@ export async function updateProductStatus(id, { status }) {
   }
 
   if (status === PRODUCT_STATUSES.ACTIVE) {
-    await validateCategoryAssignment(product.categoryId, true);
     const currentImageCount = (product.media || []).filter(
       (m) => m.mediaType === PRODUCT_MEDIA_TYPES.IMAGE
     ).length;
@@ -1532,7 +1783,7 @@ export async function updateProductStatus(id, { status }) {
     assertPublishRequirements({
       status,
       productType: product.productType,
-      categoryId: product.categoryId,
+      assignedCategories: product.categories || [],
       variantOptions: parseJsonField(product.variantOptions, null),
       variants: product.variants || [],
       imageCount: currentImageCount,

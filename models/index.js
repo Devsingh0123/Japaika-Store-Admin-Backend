@@ -7,6 +7,7 @@ import defineAdminModel, {
 } from './admin.model.js';
 import defineAdminRefreshTokenModel from './adminRefreshToken.model.js';
 import defineCategoryModel from './category.model.js';
+import defineProductCategoryModel from './productCategory.model.js';
 import defineProductModel, {
   PRODUCT_TYPES,
   ALL_PRODUCT_TYPES,
@@ -63,6 +64,7 @@ import defineReviewModel, {
 const Admin = defineAdminModel(sequelize);
 const AdminRefreshToken = defineAdminRefreshTokenModel(sequelize);
 const Category = defineCategoryModel(sequelize);
+const ProductCategory = defineProductCategoryModel(sequelize);
 const Product = defineProductModel(sequelize);
 const ProductVariant = defineProductVariantModel(sequelize);
 const ProductMedia = defineProductMediaModel(sequelize);
@@ -99,12 +101,36 @@ Category.hasMany(Category, {
   as: 'subcategories',
 });
 
-Category.hasMany(Product, {
+Product.belongsToMany(Category, {
+  through: ProductCategory,
+  foreignKey: { name: 'productId', field: 'product_id' },
+  otherKey: { name: 'categoryId', field: 'category_id' },
+  as: 'categories',
+});
+
+Category.belongsToMany(Product, {
+  through: ProductCategory,
   foreignKey: { name: 'categoryId', field: 'category_id' },
+  otherKey: { name: 'productId', field: 'product_id' },
   as: 'products',
 });
 
-Product.belongsTo(Category, {
+Product.hasMany(ProductCategory, {
+  foreignKey: { name: 'productId', field: 'product_id' },
+  as: 'categoryLinks',
+});
+
+ProductCategory.belongsTo(Product, {
+  foreignKey: { name: 'productId', field: 'product_id' },
+  as: 'product',
+});
+
+Category.hasMany(ProductCategory, {
+  foreignKey: { name: 'categoryId', field: 'category_id' },
+  as: 'productLinks',
+});
+
+ProductCategory.belongsTo(Category, {
   foreignKey: { name: 'categoryId', field: 'category_id' },
   as: 'category',
 });
@@ -284,6 +310,7 @@ export {
   Admin,
   AdminRefreshToken,
   Category,
+  ProductCategory,
   Product,
   ProductVariant,
   ProductMedia,
@@ -344,6 +371,7 @@ export default {
   Admin,
   AdminRefreshToken,
   Category,
+  ProductCategory,
   Product,
   ProductVariant,
   ProductMedia,

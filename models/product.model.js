@@ -26,12 +26,6 @@ export default function defineProductModel(sequelize) {
         primaryKey: true,
         allowNull: false,
       },
-      categoryId: {
-        type: DataTypes.UUID,
-        allowNull: true,
-        defaultValue: null,
-        field: 'category_id',
-      },
       name: {
         type: DataTypes.STRING(200),
         allowNull: false,
