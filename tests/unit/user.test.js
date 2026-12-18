@@ -33,8 +33,28 @@ describe('Customer (user) models, permissions, validation & serializers unit tes
     const blockEntry = PERMISSION_CATALOG.find((item) => item.key === 'users:block');
 
     assert.equal(readEntry.module, 'users');
+    assert.equal(readEntry.moduleLabel, 'Users');
+    assert.equal(readEntry.label, 'View Users');
+    assert.equal(
+      readEntry.description,
+      'View user accounts, summary metrics, saved addresses, order history, and active session counts.'
+    );
     assert.deepEqual(readEntry.requires, []);
+
+    assert.equal(updateEntry.moduleLabel, 'Users');
+    assert.equal(updateEntry.label, 'Edit Users');
+    assert.equal(
+      updateEntry.description,
+      'Update editable user contact details such as full name and phone number.'
+    );
     assert.deepEqual(updateEntry.requires, ['users:read']);
+
+    assert.equal(blockEntry.moduleLabel, 'Users');
+    assert.equal(blockEntry.label, 'Block & Unblock Users');
+    assert.equal(
+      blockEntry.description,
+      'Suspend or reactivate user accounts and immediately revoke active sessions and pending OTPs.'
+    );
     assert.deepEqual(blockEntry.requires, ['users:read']);
 
     // Assigning users:block without users:read must NOT auto-grant users:read

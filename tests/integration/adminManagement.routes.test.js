@@ -129,6 +129,24 @@ describe('Super Admin Management API integration tests (/api/v1/admins)', () => 
     const refundPerm = ordersGroup.permissions.find((p) => p.key === 'orders:refund');
     assert.deepEqual(refundPerm.requires, ['orders:read']);
 
+    const usersGroup = catalogRes.body.data.modules.find((m) => m.module === 'users');
+    assert.equal(usersGroup.moduleLabel, 'Users');
+    assert.deepEqual(
+      usersGroup.permissions.map((p) => ({
+        key: p.key,
+        label: p.label,
+        requires: p.requires,
+      })),
+      [
+        { key: 'users:read', label: 'View Users', requires: [] },
+        { key: 'users:update', label: 'Edit Users', requires: ['users:read'] },
+        { key: 'users:block', label: 'Block & Unblock Users', requires: ['users:read'] },
+      ]
+    );
+    assert.ok(
+      usersGroup.permissions.every((p) => !/customer/i.test(`${p.label} ${p.description}`))
+    );
+
     const summaryRes = await request(app)
       .get('/api/v1/admins/summary')
       .set('Cookie', superAdmin.cookieHeader);
